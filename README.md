@@ -29,6 +29,9 @@ haven't been tried. Please report what you find.
 | Read real temperatures of the upper and lower sections | yes |
 | Read the convertible mode (REF/REF, FRZ/FRZ, REF/FRZ) | yes |
 | Read the TEMP step and the holiday / energy-saving / quick-freeze / error flags | yes |
+| Door open/closed (each door) | yes, verified on the panel |
+| Fault and alarm flags, local health check | yes (flag meanings from Midea's script) |
+| Temperature history chart | yes, on the web page |
 | **Change the TEMP step** (Coldest, Colder, Colder 2, Cold) | yes, verified on the panel |
 | Change the convertible mode | no, use the panel ([why](docs/protocol.md#not-supported-on-purpose)) |
 | Firmware updates, factory reset, anything else | no |
@@ -158,13 +161,33 @@ python web.py          # optional port: python web.py 8081
 ```
 
 Open the address it prints (for example `http://192.168.1.20:8080`) on any phone
-or computer on the same Wi-Fi. It shows live temperatures, the mode and the TEMP
-steps, and refreshes every minute.
+or computer on the same Wi-Fi. It shows:
 
+- **Temperatures** of the upper and lower sections, in °C and °F.
+- **Doors:** open or closed for each door, with a timer while one is open.
+- **Door alarm:** a red banner if a door has been open for over 2 minutes. Tap
+  *Turn on sound* once to also get a beep; phones also vibrate. The page must be
+  open for this to work.
+- **Health:** fault and alarm flags reported by the fridge (sensor and defrost
+  faults, doors left open), its error flag, and whether each section's temperature
+  is sensible for its mode (freezer −12 °C or colder, fridge 0-7 °C). All local,
+  with no cloud involved.
+- **Temperature history:** a chart of the last 6 hours, 24 hours or 7 days, with a
+  table view. A point is saved to `private/history.csv` every 5 minutes while
+  `web.py` runs.
+- **TEMP steps:** tap to change, with the model safeguard applied.
+
+Notes:
+- `web.py` polls the fridge every 15 seconds over a single, reused connection.
+  Run only one copy at a time.
 - On Windows, allow Python through the firewall for **private** networks when asked.
 - The page has **no login**. Anyone on your Wi-Fi can use it. Don't forward the
   port to the internet.
 - It runs only while the computer is awake and `web.py` is running.
+- The app's *energy statistics* and *self-check* come from Midea's servers, not
+  the fridge (the fridge reports 0 for energy use), so they aren't available here.
+  The Health panel covers the self-check locally. For real energy figures, use a
+  smart plug with energy monitoring.
 
 ## Safety
 

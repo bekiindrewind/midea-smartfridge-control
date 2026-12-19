@@ -5,33 +5,78 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fridge</title>
 <style>
-  :root { --bg:#f4f6f8; --card:#fff; --ink:#1b2530; --mute:#6b7785; --accent:#2f6fde; --line:#dfe4ea; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#12161b; --card:#1c222a; --ink:#e8edf2; --mute:#94a0ad; --accent:#6a9cff; --line:#2c343e; }
+  :root {
+    --bg:#f4f6f8; --card:#ffffff; --ink:#191919; --mute:#666666; --line:#dfe4ea; --grid:#eceff2;
+    --accent:#257de0; --s1:#257de0; --s2:#f47230;
+    --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d;
   }
-  * { box-sizing: border-box; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161b; --card:#1c222a; --ink:#efefef; --mute:#9c9c9c; --line:#2c343e; --grid:#262d36;
+            --accent:#338ced; --s1:#338ced; --s2:#e76624; }
+  }
+  * { box-sizing:border-box; }
   body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
-  main { max-width:440px; margin:0 auto; padding:20px 16px 40px; }
-  h1 { font-size:20px; margin:0 0 4px; }
-  .sub { color:var(--mute); font-size:14px; margin-bottom:18px; }
-  .temps { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:22px; }
+  main { max-width:560px; margin:0 auto; padding:18px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 2px; }
+  h2 { font-size:15px; margin:22px 0 10px; }
+  .sub { color:var(--mute); font-size:14px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .temps { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:14px; }
   .label { color:var(--mute); font-size:13px; }
   .big { font-size:34px; font-weight:650; font-variant-numeric:tabular-nums; }
   .f { color:var(--mute); font-size:14px; }
-  h2 { font-size:15px; margin:0 0 10px; }
+  .door { margin-top:8px; font-size:14px; display:flex; align-items:center; gap:6px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--mute); flex:none; }
+  .door.open .dot { background:var(--warn); }
+  .door.alarm { color:var(--crit); font-weight:600; }
+  .door.alarm .dot { background:var(--crit); }
+
+  .banner { display:none; margin-top:14px; padding:12px 14px; border-radius:12px; font-weight:600;
+            background:var(--crit); color:#fff; align-items:center; gap:10px; }
+  .banner.on { display:flex; }
+  .banner button { margin-left:auto; background:#fff; color:var(--crit); border:0; padding:6px 10px;
+                   border-radius:8px; font:inherit; font-size:14px; cursor:pointer; }
+
+  .health { display:flex; gap:10px; align-items:flex-start; }
+  .health .icon { font-size:20px; line-height:1.2; }
+  .health.ok .icon { color:var(--good); }
+  .health.bad .icon { color:var(--crit); }
+  .health ul { margin:4px 0 0; padding-left:18px; }
+  .health .note { color:var(--mute); font-size:13px; margin-top:6px; }
+
+  .tabs { display:flex; gap:6px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+  .tabs button { font:inherit; font-size:14px; padding:5px 10px; border-radius:8px; cursor:pointer;
+                 border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  .tabs button[aria-pressed="true"] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  .legend { margin-left:auto; display:flex; gap:12px; font-size:13px; color:var(--mute); }
+  .legend i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin-right:5px; border-radius:2px; }
+  .chartbox { position:relative; }
+  svg { display:block; width:100%; height:auto; overflow:visible; }
+  .axis text { fill:var(--mute); font-size:11px; }
+  .gridline { stroke:var(--grid); stroke-width:1; }
+  .endlab { font-size:12px; fill:var(--ink); }
+  .tip { position:absolute; pointer-events:none; background:var(--card); border:1px solid var(--line);
+         border-radius:8px; padding:6px 8px; font-size:13px; white-space:nowrap; display:none;
+         box-shadow:0 2px 8px rgba(0,0,0,.12); }
+  .tip b { font-weight:600; }
+  .sw { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-right:5px; }
+  .empty { color:var(--mute); font-size:14px; padding:30px 0; text-align:center; }
+  table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  .tablewrap { max-height:260px; overflow:auto; display:none; }
+
   .levels { display:grid; gap:10px; }
-  button { font:inherit; text-align:left; padding:14px 16px; border-radius:12px; cursor:pointer;
+  .levels button { font:inherit; text-align:left; padding:13px 16px; border-radius:12px; cursor:pointer;
            border:1px solid var(--line); background:var(--card); color:var(--ink);
            display:flex; justify-content:space-between; align-items:center; }
-  button.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent) inset; }
-  button.on .name::after { content:"  ✓"; color:var(--accent); }
-  button:disabled { opacity:.55; cursor:wait; }
+  .levels button.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent) inset; }
+  .levels button.on .name::after { content:"  ✓"; color:var(--accent); }
+  .levels button:disabled { opacity:.55; cursor:wait; }
   .name { font-weight:600; }
   .range { color:var(--mute); font-size:14px; }
-  .flags { margin-top:18px; color:var(--mute); font-size:14px; }
-  .msg { margin-top:12px; min-height:1.4em; font-size:14px; }
-  .err { color:#d04545; }
+  .msg { margin-top:10px; min-height:1.4em; font-size:14px; }
+  .err { color:var(--crit); }
+  .flags { margin-top:10px; color:var(--mute); font-size:14px; }
 </style>
 </head>
 <body>
@@ -39,9 +84,32 @@
   <h1>Fridge / Freezer</h1>
   <div class="sub" id="sub">Connecting…</div>
 
+  <div class="banner" id="banner" role="alert">
+    <span aria-hidden="true">⚠</span><span id="bannerText"></span>
+    <button id="soundBtn" type="button">Turn on sound</button>
+  </div>
+
   <div class="temps">
-    <div class="card"><div class="label" id="lname">Upper</div><div class="big" id="left">–</div><div class="f" id="leftF"></div></div>
-    <div class="card"><div class="label" id="rname">Lower</div><div class="big" id="right">–</div><div class="f" id="rightF"></div></div>
+    <div class="card"><div class="label" id="uname">Upper</div><div class="big" id="upper">–</div>
+      <div class="f" id="upperF"></div><div class="door" id="udoor"><span class="dot"></span><span></span></div></div>
+    <div class="card"><div class="label" id="lname">Lower</div><div class="big" id="lower">–</div>
+      <div class="f" id="lowerF"></div><div class="door" id="ldoor"><span class="dot"></span><span></span></div></div>
+  </div>
+
+  <h2>Health</h2>
+  <div class="card health" id="health"><span class="icon" aria-hidden="true">…</span><div id="healthText">Checking…</div></div>
+
+  <h2>Temperature history</h2>
+  <div class="card">
+    <div class="tabs">
+      <button type="button" data-hours="6" aria-pressed="false">6 h</button>
+      <button type="button" data-hours="24" aria-pressed="true">24 h</button>
+      <button type="button" data-hours="168" aria-pressed="false">7 days</button>
+      <button type="button" id="tableBtn" aria-pressed="false">Table</button>
+      <span class="legend"><span><i style="background:var(--s1)"></i>Upper</span><span><i style="background:var(--s2)"></i>Lower</span></span>
+    </div>
+    <div class="chartbox" id="chartbox"><svg id="chart" role="img" aria-label="Upper and lower section temperatures over time"></svg><div class="tip" id="tip"></div></div>
+    <div class="tablewrap" id="tablewrap"></div>
   </div>
 
   <h2>Temperature setting</h2>
@@ -56,39 +124,67 @@ const LEVELS = [
 ];
 const $ = id => document.getElementById(id);
 const toF = c => Math.round(c * 9 / 5 + 32);
-let state = null, busy = false;
+const fmtT = c => c == null ? "–" : `${c}°C`;
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+let snap = null, busy = false, hours = 24, history = null, interval = 300;
 
+// ---------- live status ----------
 function render() {
-  const s = state;
+  const s = snap?.state, doors = snap?.doors;
   const mode = s?.mode || "";
-  const fridgeHalf = mode === "REF/REF", freezerHalf = mode === "FRZ/FRZ";
-  $("lname").textContent = mode === "REF/FRZ" ? "Upper (fridge)" : "Upper";
-  $("rname").textContent = mode === "REF/FRZ" ? "Lower (freezer)" : "Lower";
-  for (const [id, v] of [["left", s?.upper_C], ["right", s?.lower_C]]) {
-    $(id).textContent = v == null ? "–" : v + "°C";
+  const roles = { "REF/REF": ["fridge", "fridge"], "FRZ/FRZ": ["freezer", "freezer"], "REF/FRZ": ["fridge", "freezer"] }[mode];
+  $("uname").textContent = "Upper" + (roles ? ` (${roles[0]})` : "");
+  $("lname").textContent = "Lower" + (roles ? ` (${roles[1]})` : "");
+  for (const [id, v] of [["upper", s?.upper_C], ["lower", s?.lower_C]]) {
+    $(id).textContent = fmtT(v);
     $(id + "F").textContent = v == null ? "" : toF(v) + "°F";
   }
-  $("sub").textContent = s ? "Mode " + (mode || "unknown") + " (change mode on the panel)" : "Connecting…";
-  const box = $("levels"); box.innerHTML = "";
+  for (const [id, d] of [["udoor", doors?.upper], ["ldoor", doors?.lower]]) {
+    const el = $(id);
+    el.className = "door" + (d?.alarm ? " alarm" : d?.open ? " open" : "");
+    el.lastElementChild.textContent = !s ? "" : d?.open ? `Door open ${mmss(d.seconds)}` : "Door closed";
+  }
+  if (snap?.error) $("sub").textContent = "Can't reach the fridge: " + snap.error;
+  else if (s) $("sub").textContent = `Mode ${mode || "unknown"} (change on the panel) · updated ${snap.age_seconds ?? 0}s ago`;
+
+  // door alarm
+  const open = ["upper", "lower"].filter(h => doors?.[h]?.alarm);
+  $("banner").className = "banner" + (open.length ? " on" : "");
+  $("bannerText").textContent = open.length
+    ? `${open.map(h => h[0].toUpperCase() + h.slice(1)).join(" and ")} door open over ${Math.round(snap.door_alarm_seconds / 60)} min`
+    : "";
+  alarmSound(open.length > 0);
+
+  // health
+  const h = s?.health, box = $("health");
+  if (!h) { box.className = "card health"; box.firstElementChild.textContent = "…"; $("healthText").textContent = snap?.error ? "Unknown (no connection)" : "Checking…"; }
+  else if (h.ok) {
+    box.className = "card health ok"; box.firstElementChild.textContent = "✓";
+    $("healthText").innerHTML = `<b>All OK</b><div class="note">No faults or alarms reported, and temperatures are in range for the mode.</div>`;
+  } else {
+    box.className = "card health bad"; box.firstElementChild.textContent = "⚠";
+    $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+  }
+
+  // TEMP steps
+  const fridgeOnly = mode === "REF/REF", freezerOnly = mode === "FRZ/FRZ";
+  const box2 = $("levels"); box2.innerHTML = "";
   for (const [key, name, fc, zc] of LEVELS) {
     const b = document.createElement("button");
-    const range = fridgeHalf ? `${fc}°C / ${toF(fc)}°F`
-                : freezerHalf ? `${zc}°C / ${toF(zc)}°F`
-                : `fridge ${fc}°C · freezer ${zc}°C`;
+    const range = fridgeOnly ? `${fc}°C / ${toF(fc)}°F` : freezerOnly ? `${zc}°C / ${toF(zc)}°F` : `fridge ${fc}°C · freezer ${zc}°C`;
     b.innerHTML = `<span class="name">${name}</span><span class="range">${range}</span>`;
     b.className = s?.level === key ? "on" : "";
     b.disabled = busy || !s;
     b.onclick = () => setLevel(key, name);
-    box.appendChild(b);
+    box2.appendChild(b);
   }
   const flags = [];
   if (s?.holiday) flags.push("Holiday mode on");
   if (s?.energy_saving) flags.push("Energy saving on");
   if (s?.quick_freeze) flags.push("Quick freeze on");
-  if (s?.error) flags.push("⚠ Fridge reports an error");
   $("flags").textContent = flags.join(" · ");
 }
-
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function say(text, err) { $("msg").textContent = text; $("msg").className = "msg" + (err ? " err" : ""); }
 
 async function call(method, url) {
@@ -97,25 +193,152 @@ async function call(method, url) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-
 async function refresh() {
   if (busy) return;
-  try { state = await call("GET", "/api/state"); say("Updated " + new Date().toLocaleTimeString()); }
-  catch (e) { say("Can't reach the fridge: " + e.message, true); }
+  try { snap = await call("GET", "/api/state"); }
+  catch (e) { snap = { error: "page server not responding" }; }
   render();
 }
-
 async function setLevel(key, name) {
-  if (state?.level === key) return;
+  if (snap?.state?.level === key) return;
   busy = true; render(); say("Setting " + name + "…");
   try {
-    state = await call("POST", "/api/level/" + key);
-    say(state.level === key ? name + " set ✓" : "Sent, but the fridge reports " + state.level, state.level !== key);
-  } catch (e) { say("Failed: " + e.message, true); }
+    snap = await call("POST", "/api/level/" + key);
+    const now = snap.state?.level;
+    say(now === key ? name + " set ✓" : "Sent, but the fridge reports " + now, now !== key);
+  } catch (e) { say("Not changed: " + e.message, true); }
   busy = false; render();
 }
 
-render(); refresh(); setInterval(refresh, 60000);
+// ---------- door alarm sound (browsers only allow sound after a tap) ----------
+let soundOn = false, audio = null, beepTimer = null;
+$("soundBtn").onclick = () => {
+  soundOn = !soundOn;
+  if (soundOn && !audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  $("soundBtn").textContent = soundOn ? "Sound on" : "Turn on sound";
+};
+function alarmSound(active) {
+  if (active && !beepTimer) {
+    beepTimer = setInterval(() => {
+      if (navigator.vibrate) navigator.vibrate(300);
+      if (!soundOn || !audio) return;
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + 0.25);
+    }, 2000);
+  } else if (!active && beepTimer) { clearInterval(beepTimer); beepTimer = null; }
+}
+
+// ---------- history chart ----------
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const SERIES = [["Upper", 1, "--s1"], ["Lower", 2, "--s2"]];
+
+async function loadHistory() {
+  try {
+    const j = await call("GET", "/api/history?hours=" + hours);
+    history = j.points; interval = j.interval_seconds;
+  } catch (e) { history = []; }
+  drawChart(); drawTable();
+}
+
+function drawChart() {
+  const svg = $("chart"), W = $("chartbox").clientWidth || 500, H = 220;
+  const m = { l: 34, r: 70, t: 10, b: 24 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const pts = history || [];
+  const vals = pts.flatMap(p => [p[1], p[2]]).filter(v => v != null);
+  if (vals.length < 2) {
+    svg.innerHTML = ""; $("tip").style.display = "none";
+    svg.insertAdjacentHTML("beforeend", `<foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="empty">Collecting data… a point is saved every ${Math.round(interval / 60)} minutes while the page server runs.</div></foreignObject>`);
+    return;
+  }
+  const now = Date.now() / 1000, x0 = now - hours * 3600;
+  let lo = Math.floor((Math.min(...vals) - 1) / 2) * 2, hi = Math.ceil((Math.max(...vals) + 1) / 2) * 2;
+  if (hi - lo < 6) { const c = (hi + lo) / 2; lo = Math.floor(c - 3); hi = lo + 6; }
+  const X = t => m.l + (t - x0) / (now - x0) * iw, Y = v => m.t + (hi - v) / (hi - lo) * ih;
+  let g = "";
+  const step = (hi - lo) <= 12 ? 2 : (hi - lo) <= 24 ? 4 : 8;
+  for (let v = lo; v <= hi; v += step)
+    g += `<line class="gridline" x1="${m.l}" x2="${m.l + iw}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${v}°</text>`;
+  const ticks = hours <= 6 ? 6 : hours <= 24 ? 6 : 7;
+  for (let i = 0; i <= ticks; i++) {
+    const t = x0 + (now - x0) * i / ticks, d = new Date(t * 1000);
+    const lab = hours > 24 ? d.toLocaleDateString([], { weekday: "short" }) : d.toLocaleTimeString([], { hour: "numeric" });
+    if (i > 0 && i < ticks) g += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${lab}</text>`;
+  }
+  const gap = interval * 2.5;
+  let lines = "", ends = [];
+  for (const [name, idx, color] of SERIES) {
+    let d = "", prevT = null;
+    for (const p of pts) {
+      if (p[idx] == null || p[0] < x0) { prevT = null; continue; }
+      d += (prevT == null || p[0] - prevT > gap ? "M" : "L") + X(p[0]).toFixed(1) + " " + Y(p[idx]).toFixed(1);
+      prevT = p[0];
+    }
+    lines += `<path d="${d}" fill="none" stroke="var(${color})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = [...pts].reverse().find(p => p[idx] != null);
+    if (last) ends.push({ name, v: last[idx], y: Y(last[idx]), x: X(last[0]) });
+  }
+  if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 14) {  // keep end labels apart
+    const [a, b] = ends[0].y <= ends[1].y ? [ends[0], ends[1]] : [ends[1], ends[0]];
+    const mid = (a.y + b.y) / 2; a.y = mid - 7; b.y = mid + 7;
+  }
+  const labels = ends.map(e => `<text class="endlab" x="${m.l + iw + 6}" y="${e.y + 4}">${e.name} ${e.v}°</text>`).join("");
+  svg.innerHTML = `<g class="axis">${g}</g>${lines}${labels}
+    <line id="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="var(--mute)" stroke-width="1" style="display:none"/>
+    <circle id="d1" r="4" fill="var(--s1)" stroke="var(--card)" stroke-width="2" style="display:none"/>
+    <circle id="d2" r="4" fill="var(--s2)" stroke="var(--card)" stroke-width="2" style="display:none"/>
+    <rect id="hit" x="${m.l}" y="0" width="${iw}" height="${H}" fill="transparent"/>`;
+  const hit = $("hit"), tip = $("tip"), shown = pts.filter(p => p[0] >= x0);
+  const hide = () => { tip.style.display = "none"; ["xh", "d1", "d2"].forEach(i => $(i).style.display = "none"); };
+  hit.onpointerleave = hide;
+  hit.onpointermove = ev => {
+    const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const t = x0 + (sx - m.l) / iw * (now - x0);
+    let best = null;
+    for (const p of shown) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    if (!best || Math.abs(best[0] - t) > gap) return hide();
+    const px = X(best[0]);
+    $("xh").setAttribute("x1", px); $("xh").setAttribute("x2", px); $("xh").style.display = "";
+    [["d1", 1], ["d2", 2]].forEach(([id, i]) => {
+      const c = $(id);
+      if (best[i] == null) { c.style.display = "none"; return; }
+      c.setAttribute("cx", px); c.setAttribute("cy", Y(best[i])); c.style.display = "";
+    });
+    const when = new Date(best[0] * 1000).toLocaleString([], { weekday: hours > 24 ? "short" : undefined, hour: "numeric", minute: "2-digit" });
+    tip.innerHTML = `<div>${when}</div>` + SERIES.map(([n, i, c]) =>
+      `<div><span class="sw" style="background:var(${c})"></span>${n} <b>${fmtT(best[i])}</b>${best[i] == null ? "" : " / " + toF(best[i]) + "°F"}</div>`).join("");
+    tip.style.display = "block";
+    const left = px * r.width / W, tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(left + 12, 0), r.width - tw) + "px";
+    tip.style.top = "8px";
+  };
+}
+
+function drawTable() {
+  const pts = (history || []).slice().reverse();
+  $("tablewrap").innerHTML = pts.length ? `<table><thead><tr><th>Time</th><th>Upper</th><th>Lower</th></tr></thead><tbody>${
+    pts.map(p => `<tr><td>${new Date(p[0] * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</td><td>${fmtT(p[1])}</td><td>${fmtT(p[2])}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No data yet.</div>`;
+}
+
+document.querySelectorAll(".tabs [data-hours]").forEach(b => b.onclick = () => {
+  hours = +b.dataset.hours;
+  document.querySelectorAll(".tabs [data-hours]").forEach(o => o.setAttribute("aria-pressed", o === b));
+  loadHistory();
+});
+$("tableBtn").onclick = () => {
+  const on = $("tableBtn").getAttribute("aria-pressed") !== "true";
+  $("tableBtn").setAttribute("aria-pressed", on);
+  $("tablewrap").style.display = on ? "block" : "none";
+  $("chartbox").style.display = on ? "none" : "block";
+  if (!on) drawChart();
+};
+window.addEventListener("resize", () => history && drawChart());
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => history && drawChart());
+
+render(); refresh(); loadHistory();
+setInterval(refresh, 5000);
+setInterval(loadHistory, 300000);
 </script>
 </body>
 </html>

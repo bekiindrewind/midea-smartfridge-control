@@ -67,6 +67,7 @@ async def status():
     lan = await connect()
     try:
         b = await read_general(lan)
+        alarms = await read_alarms(lan)
     finally:
         close(lan)
     s = summarize(b)
@@ -79,6 +80,10 @@ async def status():
     flags = [n for n, on in (("holiday mode", s["holiday"]), ("energy saving", s["energy_saving"]),
                              ("quick freeze", s["quick_freeze"]), ("ERROR reported", s["error"])) if on]
     print(f"Flags:         {', '.join(flags) or 'none'}")
+    print(f"Doors:         upper {'OPEN' if s['upper_door_open'] else 'closed'}, "
+          f"lower {'OPEN' if s['lower_door_open'] else 'closed'}")
+    h = health(s, alarms)
+    print("Health:        " + ("OK" if h["ok"] else "; ".join(h["issues"])))
     if "-v" in sys.argv:
         for k, v in decode_general(b).items():
             print(f"    {k}: {v}")
@@ -132,7 +137,75 @@ def summarize(b):
         "mode": MODES.get(b[105]) if len(b) > 105 else None,
         "holiday": d["holiday_mode"], "energy_saving": d["energy_saving_mode"],
         "quick_freeze": d["freezing_mode(quick freeze)"], "error": d["is_error"],
+        # Door bits verified on the MRU21C7BST by opening each door: byte 15 bit0/bit1.
+        "upper_door_open": bool(b[15] & 0x01), "lower_door_open": bool(b[15] & 0x02),
     }
+
+
+# Alarm/fault bits of the (0x03, body 0x02) reply, from Midea's script. Only the
+# all-clear state has been observed on a real fridge; each bit is as Midea names it.
+ALARMS = {
+    (1, 0x01): "Upper door open too long", (1, 0x02): "Lower door open too long",
+    (2, 0x01): "Upper temperature sensor fault", (2, 0x02): "Upper defrost sensor fault",
+    (2, 0x04): "Ambient temperature sensor fault", (2, 0x20): "Freezer temperature too high",
+    (2, 0x40): "Lower temperature sensor fault", (2, 0x80): "Lower defrost sensor fault",
+    (3, 0x02): "Upper defrost took too long", (3, 0x04): "Lower defrost took too long",
+    (3, 0x08): "Power zero-crossing check fault", (3, 0x10): "Memory (EEPROM) fault",
+    (3, 0x80): "Display communication fault",
+    (6, 0x01): "Doors opened too often", (6, 0x02): "Upper door opened too often",
+    (6, 0x04): "Lower door opened too often", (6, 0x40): "Fridge section too warm",
+    (6, 0x80): "Fridge section too cold",
+    (7, 0x02): "Internal communication fault",
+}
+
+
+def decode_alarms(b):
+    """b = body of the (0x03, 0x02) / (0x06, 0x01) reply. Returns a list of names,
+    including 'unknown' bits so nothing reported is silently dropped."""
+    out = []
+    for i in range(1, min(len(b), 9)):
+        for bit in range(8):
+            m = 1 << bit
+            if b[i] & m:
+                out.append(ALARMS.get((i, m), f"Other fault code {i}.{m:#04x}"))
+    return out
+
+
+async def read_alarms(lan):
+    for _ in range(3):
+        for r in await lan.send(frame(0x03, [0x02])):
+            r = bytes(r)
+            if len(r) > 12 and r[0] == 0xAA and (r[9], r[10]) in ((0x03, 0x02), (0x06, 0x01)):
+                return decode_alarms(r[10:-1])
+        await asyncio.sleep(1)
+    return None  # the fridge doesn't always answer this query; unknown is not "OK"
+
+
+# What each half is doing, by convertible mode: (upper, lower).
+ROLES = {"REF/REF": ("fridge", "fridge"), "FRZ/FRZ": ("freezer", "freezer"),
+         "REF/FRZ": ("fridge", "freezer")}
+
+
+def health(s, alarms):
+    """Local health check from the fridge's own readings (no cloud)."""
+    issues = []
+    if s["error"]:
+        issues.append("The fridge reports an error")
+    if alarms is None:
+        issues.append("Fault status unavailable right now")
+    else:
+        issues += alarms
+    for half, role in zip(("upper", "lower"), ROLES.get(s["mode"], ())):
+        t = s[f"{half}_C"]
+        if t is None:
+            continue
+        if role == "freezer" and t > -12:
+            issues.append(f"{half.title()} freezer is warm ({t} C, want -12 C or colder)")
+        if role == "fridge" and t > 7:
+            issues.append(f"{half.title()} fridge is warm ({t} C, want 7 C or colder)")
+        if role == "fridge" and t < -1:
+            issues.append(f"{half.title()} fridge is below freezing ({t} C)")
+    return {"ok": not issues, "issues": issues}
 
 
 def close(lan):
@@ -144,7 +217,10 @@ def close(lan):
 
 
 async def read_state(lan):
-    return summarize(await read_general(lan))
+    s = summarize(await read_general(lan))
+    s["alarms"] = await read_alarms(lan)
+    s["health"] = health(s, s["alarms"])
+    return s
 
 
 class Unsupported(Exception):

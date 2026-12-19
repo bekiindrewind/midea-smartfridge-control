@@ -98,12 +98,30 @@ fills the module's few connection slots and it stops answering for a while.
 | 3, 4, 5 | variable-zone temperatures / mode (unused on this model) |
 | 6 | bit0 fridge section off, bit4 freezer section off, bit7 all-refrigeration |
 | 7 | bit3 °F display |
+| 15 | **doors: bit0 = upper door open, bit1 = lower door open** (**verified** by opening each door) |
 | 16 | bit0 error |
 | 17, 18 | sensor temperatures, `(x - 100) / 2` °C. 17 = upper section, 18 = lower section on this fridge |
 | 35, 36 | set points in °F |
 | 105 | **convertible mode: 1 = REF/REF, 2 = FRZ/FRZ, 3 = REF/FRZ** (**verified** by pressing MODE; not in Midea's generic script) |
 
 Bytes around 52, 53 and 85 change every read (clock or counters).
+
+### Alarm and fault flags (query body `0x02`)
+
+Query type `0x03` with body `[0x02]`. The reply (type `0x03`, body `0x02`; or
+pushed as type `0x06`, body `0x01`) carries bit flags in bytes 1-8. The fridge
+doesn't always answer this query. Names from Midea's script; `fridge.py ALARMS`
+has the full list used here. Only the all-clear state has been observed.
+
+| Byte | Bits |
+|---|---|
+| 1 | 0x01 upper ("storage") door open too long, 0x02 lower ("freezer") door open too long |
+| 2 | 0x01 upper sensor, 0x02 upper defrost sensor, 0x04 ambient sensor, 0x20 freezer too warm, 0x40 lower sensor, 0x80 lower defrost sensor |
+| 3 | 0x02 / 0x04 upper / lower defrost overtime, 0x08 zero-crossing check, 0x10 EEPROM, 0x80 display communication |
+| 6 | 0x01 doors opened too often, 0x40 fridge section too warm, 0x80 fridge section too cold |
+| 7 | 0x02 UART receive error |
+
+The fridge also pushes type `0x04`, body `0x00` when a door opens or closes.
 
 ### Panel TEMP steps (verified)
 
