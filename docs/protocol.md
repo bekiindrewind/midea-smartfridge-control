@@ -106,6 +106,16 @@ fills the module's few connection slots and it stops answering for a while.
 
 Bytes around 52, 53 and 85 change every read (clock or counters).
 
+### Second status report (query body `0x01`)
+
+Byte 13 behaves like the **cooling-coil (evaporator) sensor**, `(x - 100) / 2` °C.
+This is an inference: Midea's script doesn't name the byte. Observed on one fridge,
+it read −25 °C while cooling. During a long defrost it rose to 0 °C and stayed there
+while frost melted, then went to +1 / +2 °C, while both compartments warmed. Bytes
+1-5 changed step by step during that defrost (possibly a stage indicator; unconfirmed).
+`fridge.py` calls it "defrosting" when the coil is ≥ −5 °C and warmer than both
+compartments, and "cooling" when it is more than 2 °C colder than both.
+
 ### Alarm and fault flags (query body `0x02`)
 
 Query type `0x03` with body `[0x02]`. The reply (type `0x03`, body `0x02`; or

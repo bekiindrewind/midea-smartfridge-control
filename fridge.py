@@ -68,9 +68,11 @@ async def status():
     try:
         b = await read_general(lan)
         alarms = await read_alarms(lan)
+        extra = await read_extra(lan) or {}
     finally:
         close(lan)
     s = summarize(b)
+    s["coil_C"] = extra.get("coil_C")
     f = lambda c: f"{c} C / {round(c * 9 / 5 + 32)} F" if c is not None else "?"  # noqa: E731
     print(f"Mode:          {s['mode'] or 'unknown'}   (change on the panel)")
     print(f"TEMP step:     {s['level'] or 'unknown'}   "
@@ -80,6 +82,7 @@ async def status():
     flags = [n for n, on in (("holiday mode", s["holiday"]), ("energy saving", s["energy_saving"]),
                              ("quick freeze", s["quick_freeze"]), ("ERROR reported", s["error"])) if on]
     print(f"Flags:         {', '.join(flags) or 'none'}")
+    print(f"Coil (est.):   {f(s['coil_C'])}   -> {cooling_state(s)}")
     print(f"Doors:         upper {'OPEN' if s['upper_door_open'] else 'closed'}, "
           f"lower {'OPEN' if s['lower_door_open'] else 'closed'}")
     h = health(s, alarms)
@@ -181,6 +184,34 @@ async def read_alarms(lan):
     return None  # the fridge doesn't always answer this query; unknown is not "OK"
 
 
+async def read_extra(lan):
+    """Second status report (query body 0x01). Byte 13 behaves like the cooling-coil
+    (evaporator) sensor: about -25 C while cooling, rising to 0 C and above during a
+    defrost. Midea's script doesn't name it, so treat it as an estimate."""
+    for _ in range(3):
+        for r in await lan.send(frame(0x03, [0x01])):
+            r = bytes(r)
+            if len(r) > 25 and r[0] == 0xAA and (r[9], r[10]) in ((0x03, 0x01), (0x04, 0x01)):
+                b = r[10:-1]
+                return {"coil_C": (b[13] - 100) // 2 if b[13] else None,
+                        "stage_raw": b[1:6].hex(" ")}
+        await asyncio.sleep(1)
+    return None
+
+
+def cooling_state(s):
+    """Guess whether the fridge is cooling or defrosting from the coil estimate."""
+    coil = s.get("coil_C")
+    temps = [t for t in (s.get("upper_C"), s.get("lower_C")) if t is not None]
+    if coil is None or not temps:
+        return "unknown"
+    if coil >= -5 and coil > max(temps):
+        return "defrosting"   # coil warmer than the food: the defrost heater is on
+    if coil < min(temps) - 2:
+        return "cooling"
+    return "unknown"
+
+
 # What each half is doing, by convertible mode: (upper, lower).
 ROLES = {"REF/REF": ("fridge", "fridge"), "FRZ/FRZ": ("freezer", "freezer"),
          "REF/FRZ": ("fridge", "freezer")}
@@ -218,6 +249,9 @@ def close(lan):
 
 async def read_state(lan):
     s = summarize(await read_general(lan))
+    extra = await read_extra(lan) or {}
+    s["coil_C"] = extra.get("coil_C")
+    s["cooling"] = cooling_state(s)
     s["alarms"] = await read_alarms(lan)
     s["health"] = health(s, s["alarms"])
     return s

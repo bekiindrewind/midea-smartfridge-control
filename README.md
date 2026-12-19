@@ -172,8 +172,11 @@ or computer on the same Wi-Fi. It shows:
   faults, doors left open), its error flag, and whether each section's temperature
   is sensible for its mode (freezer −12 °C or colder, fridge 0-7 °C). All local,
   with no cloud involved.
-- **Temperature history:** a chart of the last 6 hours, 24 hours or 7 days, with a
-  table view. A point is saved to `private/history.csv` every 5 minutes while
+- **Cooling / defrost:** an *estimated* cooling-coil temperature (an unnamed sensor
+  that behaves like one) and whether the fridge is probably cooling or defrosting,
+  with an alert if a defrost runs over 90 minutes.
+- **Temperature history:** a chart of the last 6 hours, 24 hours or 7 days (upper,
+  lower and coil), with a table view. A point is saved to `private/history.csv` every 5 minutes while
   `web.py` runs.
 - **TEMP steps:** tap to change, with the model safeguard applied.
 

@@ -31,6 +31,7 @@ POLL_SECONDS = 15
 HISTORY_SECONDS = 300
 HISTORY_DAYS = 7
 DOOR_ALARM_SECONDS = 120
+DEFROST_LONG_MINUTES = 90      # a defrost normally takes 20-45 min
 DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
 ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open spikes pass)
 ISSUE_REPEAT_SECONDS = 7200
@@ -74,6 +75,7 @@ class Monitor:
         self.link = link
         self.state, self.error, self.updated = None, None, 0.0
         self.door_since = {"upper": None, "lower": None}
+        self.defrost_since = None
         self.history = self._load_history()
         self.last_sample = self.history[-1][0] if self.history else 0
         self.mutex = threading.Lock()
@@ -89,8 +91,8 @@ class Monitor:
                 try:
                     t = float(r[0])
                     if t >= cutoff:
-                        rows.append([t, float(r[1]) if r[1] else None,
-                                     float(r[2]) if r[2] else None])
+                        num = lambda i: float(r[i]) if len(r) > i and r[i] else None  # noqa: E731
+                        rows.append([t, num(1), num(2), num(3)])
                 except (ValueError, IndexError):
                     continue
         return rows
@@ -99,7 +101,7 @@ class Monitor:
         if now - self.last_sample < HISTORY_SECONDS:
             return
         self.last_sample = now
-        row = [round(now), s["upper_C"], s["lower_C"]]
+        row = [round(now), s["upper_C"], s["lower_C"], s.get("coil_C")]
         self.history.append(row)
         cutoff = now - HISTORY_DAYS * 86400
         while self.history and self.history[0][0] < cutoff:
@@ -116,6 +118,11 @@ class Monitor:
                     self.door_since[half] = self.door_since[half] or now
                 else:
                     self.door_since[half] = None
+            if s.get("cooling") == "defrosting":
+                self.defrost_since = self.defrost_since or now
+            elif s.get("cooling") == "cooling":
+                self.defrost_since = None
+            s["defrost_minutes"] = int((now - self.defrost_since) / 60) if self.defrost_since else None
             self.state, self.error, self.updated = s, None, now
             self._record(s, now)
 
@@ -204,6 +211,16 @@ class Alerts:
                 self.door_sent[half] = None
                 self._send(f"{half} door closed", f"The {half} door is closed again.",
                            priority="default", tags=("white_check_mark",))
+        st = snap["state"]
+        dm = st.get("defrost_minutes")
+        if dm is not None and dm >= DEFROST_LONG_MINUTES and not getattr(self, "defrost_long_sent", False):
+            self.defrost_long_sent = True
+            self._send("defrost running long",
+                       f"It looks like a defrost has run {dm} min (normal is 20-45). If it keeps "
+                       "warming, unplug the fridge for 5 minutes to reset it.",
+                       speak=f"{name.title()} alert. A defrost has been running for {dm} minutes.")
+        elif dm is None:
+            self.defrost_long_sent = False
         # health problems that persist
         current = {}
         for text in snap["state"]["health"]["issues"]:
@@ -216,7 +233,9 @@ class Alerts:
             if now - it["since"] >= ISSUE_DELAY_SECONDS and (
                     it["sent"] is None or now - it["sent"] >= ISSUE_REPEAT_SECONDS):
                 it["sent"] = now
-                self._send("needs attention", text, speak=f"{name.title()} alert. {text}.")
+                note = (f" Probably a defrost cycle (running {dm} min)." if dm is not None else "")
+                self._send("needs attention", text + "." + note,
+                           speak=f"{name.title()} alert. {text}.{note}")
         for key in list(self.issues):
             if key not in current:
                 if self.issues[key]["sent"] is not None:
