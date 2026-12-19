@@ -38,7 +38,8 @@ TREND_MINUTES = 10             # compare with the reading this long ago
 DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
 ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open spikes pass)
 ISSUE_REPEAT_SECONDS = 7200
-OFFLINE_SECONDS = 600
+OFFLINE_SECONDS = 600          # counted only while this computer is awake
+SLEEP_GAP_SECONDS = 180        # a longer gap between checks means this computer slept
 HISTORY = config.path("history.csv")
 STATE_FILE = config.path("monitor_state.json")
 STATE_MAX_AGE = 2 * 3600       # older saved timers are ignored (too stale to trust)
@@ -79,6 +80,8 @@ class Monitor:
     def __init__(self, link):
         self.link = link
         self.state, self.error, self.updated = None, None, 0.0
+        self.last_tick = None      # time of the last check, to notice sleep
+        self.offline_from = None   # last answer, or wake-up if that was later
         self.door_since = {"upper": None, "lower": None}
         self.defrost_since = None
         self.defrost_ended = None
@@ -162,17 +165,37 @@ class Monitor:
             self.state, self.error, self.updated = s, None, now
             self._record(s, now)
 
+    def note_tick(self, now):
+        """Call once per check. If this computer slept since the last one, restart
+        the timers: we don't know what the fridge did in between."""
+        gap = now - self.last_tick if self.last_tick else 0
+        self.last_tick = now
+        if gap <= SLEEP_GAP_SECONDS:
+            return False
+        with self.mutex:
+            self.offline_from = now
+            self.door_since = {"upper": None, "lower": None}
+            if self.defrost_since:
+                self.defrost_since = now
+        ALERTS.after_sleep(now)
+        print(time.strftime("%H:%M:%S"), f"computer was asleep for about {int(gap / 60)} min; "
+              "timers restarted", flush=True)
+        return True
+
     def poll_forever(self):
-        self.updated = self.updated or time.time()  # offline timer starts now
+        self.offline_from = time.time()  # offline timer starts now
         while True:
+            self.note_tick(time.time())
             try:
                 self.update(self.link.run(fridge.read_state))
+                self.offline_from = time.time()
             except Exception as e:  # keep polling; the page shows the error
                 with self.mutex:
                     self.error = f"{type(e).__name__}: {e}".rstrip(": ")
                 print(time.strftime("%H:%M:%S"), "fridge error:", self.error, flush=True)
+            self.note_tick(time.time())  # it may have slept during the read itself
             try:
-                ALERTS.check(self.snapshot(), self.updated)
+                ALERTS.check(self.snapshot(), self.offline_from)
             except Exception as e:  # alerts must never stop monitoring
                 print("alert check failed:", e, flush=True)
             save_state()
@@ -257,6 +280,11 @@ class Alerts:
             (dm is not None and dm < DEFROST_LONG_MINUTES)
             or (am is not None and tr is not None and tr["change"] <= -1))
         return note, expected
+
+    def after_sleep(self, now):
+        for it in self.issues.values():
+            if it["sent"] is None:
+                it["since"] = now
 
     def check(self, snap, last_ok):
         now = time.time()

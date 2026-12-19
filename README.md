@@ -176,7 +176,8 @@ or computer on the same Wi-Fi. It shows:
   that behaves like one) and whether the fridge is probably cooling or defrosting,
   with an alert if a defrost runs over 90 minutes.
 - **Temperature history:** a chart of the last 6 hours, 24 hours or 7 days (upper,
-  lower and coil), with a table view. A point is saved to `private/history.csv` every 5 minutes while
+  lower and coil), with a table view. Dotted lines mark the current setting and the
+  "too warm" limit. A point is saved to `private/history.csv` every 5 minutes while
   `web.py` runs.
 - **TEMP steps:** tap to change, with the model safeguard applied.
 
@@ -200,6 +201,8 @@ While `web.py` runs, it can alert you when:
 - a **health problem lasts 15 minutes**, such as a section too warm or a fault from the
   fridge (then "back to normal");
 - the **fridge can't be reached for 10 minutes** (power, breaker or Wi-Fi).
+  Time when the computer running `web.py` is asleep doesn't count. **No alerts of any
+  kind are sent while it's asleep**, so use an always-on computer for full coverage.
 
 **Phone (Android or iPhone):** install the free [ntfy](https://ntfy.sh) app, then:
 
