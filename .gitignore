@@ -1,0 +1,8 @@
+# Your Wi-Fi password, Midea login and the fridge's local key live here. Never commit it.
+private/
+
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.log

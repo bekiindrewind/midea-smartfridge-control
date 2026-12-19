@@ -1,0 +1,225 @@
+"""Local control of a Midea convertible fridge/freezer over your home network.
+
+Tested on the Midea MRU21C7BST (20 cu ft "50/50 Flex" convertible). Needs
+private/fridge.json, which link.py creates.
+
+  python fridge.py status [-v]             read-only: current state (-v: every decoded field)
+  python fridge.py set LEVEL               set the TEMP step: coldest|colder|colder2|cold
+  python fridge.py snapshot LABEL          save raw status frames (read-only), for research
+  python fridge.py diff LABEL_A LABEL_B    show which status bytes differ between snapshots
+
+Field names, conversions and the control-message rules follow Midea's own protocol
+script for appliance type 0xCA (T_0000_CA_21.lua). See docs/protocol.md.
+"""
+import asyncio
+import json
+import sys
+
+from msmart.lan import LAN
+
+import config
+
+CA = 0xCA
+
+
+def frame(msg_type, body, proto=0):
+    data = bytearray([0xAA, 10 + len(body), CA, 0, 0, 0, 0, 0, proto, msg_type]) + bytes(body)
+    data.append((~sum(data[1:]) + 1) & 0xFF)
+    return bytes(data)
+
+
+def decode_general(b):
+    """b = message body starting at body-type byte (0x00). Field names and
+    conversions follow Midea's T_0000_CA_21.lua (binToModel/dataToJson)."""
+    real = lambda i: (b[i] - 100) // 2 if len(b) > i else None  # noqa: E731
+    return {
+        "storage_mode(code)": bool(b[1] & 0x01), "freezing_mode(quick freeze)": bool(b[1] & 0x02),
+        "intelligent_mode": bool(b[1] & 0x04), "energy_saving_mode": bool(b[1] & 0x08),
+        "holiday_mode": bool(b[1] & 0x10),
+        "storage_temperature_set_C": b[2] & 0x0F,
+        "freezing_temperature_set_C": -12 - ((b[2] & 0xF0) >> 4),
+        "lVariable_raw": b[3], "rVariable_raw": b[4], "variable_mode": b[5],
+        "storage_power": "off" if b[6] & 0x01 else "on",
+        "freezing_power": "off" if b[6] & 0x10 else "on",
+        "all_refrigeration_power": "on" if b[6] & 0x80 else "off",
+        "temperature_unit_F": bool(b[7] & 0x08),
+        "refrigeration_real_C": real(17), "freezing_real_C": real(18),
+        "lVariable_real_C": real(19), "rVariable_real_C": real(20),
+        "storage_F_set": b[35] if len(b) > 35 else None,
+        "freezing_F_set": b[36] if len(b) > 36 else None,
+        "is_error": bool(b[16] & 0x01),
+        # Convertible mode, found by diffing panel presses (not in the generic Lua):
+        "convertible_mode": {1: "REF/REF (both fridge)", 2: "FRZ/FRZ (both freezer)",
+                             3: "REF/FRZ (half/half)"}.get(b[105], f"unknown {b[105]}")
+        if len(b) > 105 else None,
+        "raw_0_24": b[:25].hex(" "),
+    }
+
+
+async def connect():
+    dev = config.load("fridge.json")
+    lan = LAN(dev["ip"], dev["port"], dev["device_id"])
+    await lan.authenticate(dev["token"], dev["key"])
+    return lan
+
+
+async def status():
+    lan = await connect()
+    try:
+        b = await read_general(lan)
+    finally:
+        close(lan)
+    s = summarize(b)
+    f = lambda c: f"{c} C / {round(c * 9 / 5 + 32)} F" if c is not None else "?"  # noqa: E731
+    print(f"Mode:          {s['mode'] or 'unknown'}   (change on the panel)")
+    print(f"TEMP step:     {s['level'] or 'unknown'}   "
+          f"(fridge target {s['set_fridge_C']} C, freezer target {s['set_freezer_C']} C)")
+    print(f"Upper section: {f(s['upper_C'])}")
+    print(f"Lower section: {f(s['lower_C'])}")
+    flags = [n for n, on in (("holiday mode", s["holiday"]), ("energy saving", s["energy_saving"]),
+                             ("quick freeze", s["quick_freeze"]), ("ERROR reported", s["error"])) if on]
+    print(f"Flags:         {', '.join(flags) or 'none'}")
+    if "-v" in sys.argv:
+        for k, v in decode_general(b).items():
+            print(f"    {k}: {v}")
+
+
+# The four panel steps: (fridge C, freezer C). Byte 2 = (freezer_code << 4) | fridge_C,
+# freezer_C = -12 - freezer_code  (T_0000_CA_21.lua).
+LEVELS = {"coldest": (2, -24), "colder": (4, -20), "colder2": (6, -18), "cold": (8, -16)}
+
+# Bytes of a control body copied from the 0x03/0x00 status body, with the masks Midea's
+# jsonToData applies; everything else is zero (T_0000_CA_21.lua jsonToData).
+CONTROL_MASKS = {1: 0xFF, 2: 0xFF, 3: 0xFF, 4: 0xFF, 5: 0xFF, 6: 0xFD, 7: 0xDF, 8: 0xFF,
+                 14: 0x10, 16: 0xFE, 25: 0x0F, 27: 0xFF, 28: 0xFF, 29: 0xFF, 30: 0xFF,
+                 31: 0xFF, 33: 0x81, 35: 0xFF, 36: 0xFF, 37: 0xFF, 38: 0x01, 39: 0xFF,
+                 40: 0x05, 42: 0x3F, 43: 0xFF, 47: 0xFF, 48: 0xFF, 49: 0xFF, 50: 0xFF}
+
+
+async def read_general(lan):
+    # (type 0x03, body 0x00) and (type 0x04, body 0x02) share one layout per the Lua.
+    for _ in range(4):
+        for r in await lan.send(frame(0x03, [0x00])):
+            r = bytes(r)
+            if len(r) > 40 and r[0] == 0xAA and (r[9], r[10]) in ((0x03, 0x00), (0x04, 0x02)):
+                return r[10:-1]
+        await asyncio.sleep(1)
+    raise RuntimeError("no general status reply")
+
+
+def control_frame(body):
+    data = bytearray([0xAA, 0, CA, 0, 0, 0, 0, 0, 0, 0x02]) + bytes(body)
+    data[1] = len(data)  # = total length - 1 once the checksum is appended
+    data[3] = data[1] ^ CA
+    data.append((~sum(data[1:]) + 1) & 0xFF)
+    return bytes(data)
+
+
+MODES = {1: "REF/REF", 2: "FRZ/FRZ", 3: "REF/FRZ"}
+
+
+def summarize(b):
+    """Short, stable dict for the web page and other tools."""
+    d = decode_general(b)
+    level = next((n for n, (fc, zc) in LEVELS.items()
+                  if (fc, zc) == (d["storage_temperature_set_C"], d["freezing_temperature_set_C"])),
+                 None)
+    return {
+        "level": level,
+        "set_fridge_C": d["storage_temperature_set_C"],
+        "set_freezer_C": d["freezing_temperature_set_C"],
+        "upper_C": d["refrigeration_real_C"], "lower_C": d["freezing_real_C"],
+        "mode": MODES.get(b[105]) if len(b) > 105 else None,
+        "holiday": d["holiday_mode"], "energy_saving": d["energy_saving_mode"],
+        "quick_freeze": d["freezing_mode(quick freeze)"], "error": d["is_error"],
+    }
+
+
+def close(lan):
+    """Close the TCP connection; the fridge's module only allows a few at once."""
+    try:
+        lan._disconnect()  # msmart has no public close()
+    except Exception:
+        pass
+
+
+async def read_state(lan):
+    return summarize(await read_general(lan))
+
+
+async def apply_level(lan, name):
+    """Change only the temperature step; returns the state read back afterwards."""
+    if name not in LEVELS:
+        raise ValueError(f"unknown level {name!r}; use one of {', '.join(LEVELS)}")
+    st = await read_general(lan)
+    body = bytearray(61)
+    for i, m in CONTROL_MASKS.items():
+        if i < len(st):
+            body[i] = st[i] & m
+    fridge_c, freezer_c = LEVELS[name]
+    body[2] = (((-12 - freezer_c) & 0x0F) << 4) | (fridge_c & 0x0F)
+    await lan.send(control_frame(body))
+    await asyncio.sleep(2)
+    return summarize(await read_general(lan))
+
+
+async def set_level(name):
+    fridge_c, freezer_c = LEVELS[name]
+    lan = await connect()
+    st = await read_general(lan)
+    body = bytearray(61)
+    for i, m in CONTROL_MASKS.items():
+        if i < len(st):
+            body[i] = st[i] & m
+    old = body[2]
+    body[2] = (((-12 - freezer_c) & 0x0F) << 4) | (fridge_c & 0x0F)
+    print(f"temperature byte {old:#04x} -> {body[2]:#04x} ({name}: {fridge_c}C / {freezer_c}C)")
+    for r in await lan.send(control_frame(body)):
+        r = bytes(r)
+        print("reply:", r.hex())
+    await asyncio.sleep(2)
+    after = await read_general(lan)
+    print("now:", {k: v for k, v in decode_general(after).items()
+                   if k.endswith("_set_C") or k.endswith("_mode") or "power" in k})
+    close(lan)
+
+
+async def snapshot(label):
+    """Save every status frame (query body types 00/01/02) under a label for diffing."""
+    lan = await connect()
+    frames = {}
+    for body in (0x00, 0x01, 0x02):
+        for r in await lan.send(frame(0x03, [body])):
+            r = bytes(r)
+            if len(r) > 11 and r[0] == 0xAA:
+                frames[f"type{r[9]:02X}_body{r[10]:02X}"] = r[10:-1].hex()
+    snaps = config.path("snapshots.json")
+    data = json.loads(snaps.read_text()) if snaps.exists() else {}
+    data[label] = frames
+    config.save("snapshots.json", data)
+    close(lan)
+    print(f"saved '{label}':", ", ".join(frames))
+
+
+def diff(a, b):
+    data = config.load("snapshots.json")
+    for k in sorted(set(data[a]) | set(data[b])):
+        x, y = bytes.fromhex(data[a].get(k, "")), bytes.fromhex(data[b].get(k, ""))
+        changes = [(i, x[i] if i < len(x) else None, y[i] if i < len(y) else None)
+                   for i in range(max(len(x), len(y)))
+                   if (x[i] if i < len(x) else None) != (y[i] if i < len(y) else None)]
+        print(k, "changes:", ", ".join(f"[{i}] {p}->{q}" for i, p, q in changes) or "none")
+
+
+if __name__ == "__main__":
+    cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("status", [])
+    if cmd == "status" and args in ([], ["-v"]):
+        asyncio.run(status())
+    elif cmd == "set" and len(args) == 1 and args[0] in LEVELS:
+        asyncio.run(set_level(args[0]))
+    elif cmd == "snapshot" and len(args) == 1:
+        asyncio.run(snapshot(args[0]))
+    elif cmd == "diff" and len(args) == 2:
+        diff(*args)
+    else:
+        raise SystemExit(__doc__)

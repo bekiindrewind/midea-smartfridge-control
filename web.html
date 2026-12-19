@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fridge</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#1b2530; --mute:#6b7785; --accent:#2f6fde; --line:#dfe4ea; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161b; --card:#1c222a; --ink:#e8edf2; --mute:#94a0ad; --accent:#6a9cff; --line:#2c343e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:440px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--mute); font-size:14px; margin-bottom:18px; }
+  .temps { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .label { color:var(--mute); font-size:13px; }
+  .big { font-size:34px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .f { color:var(--mute); font-size:14px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .levels { display:grid; gap:10px; }
+  button { font:inherit; text-align:left; padding:14px 16px; border-radius:12px; cursor:pointer;
+           border:1px solid var(--line); background:var(--card); color:var(--ink);
+           display:flex; justify-content:space-between; align-items:center; }
+  button.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent) inset; }
+  button.on .name::after { content:"  ✓"; color:var(--accent); }
+  button:disabled { opacity:.55; cursor:wait; }
+  .name { font-weight:600; }
+  .range { color:var(--mute); font-size:14px; }
+  .flags { margin-top:18px; color:var(--mute); font-size:14px; }
+  .msg { margin-top:12px; min-height:1.4em; font-size:14px; }
+  .err { color:#d04545; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fridge / Freezer</h1>
+  <div class="sub" id="sub">Connecting…</div>
+
+  <div class="temps">
+    <div class="card"><div class="label" id="lname">Upper</div><div class="big" id="left">–</div><div class="f" id="leftF"></div></div>
+    <div class="card"><div class="label" id="rname">Lower</div><div class="big" id="right">–</div><div class="f" id="rightF"></div></div>
+  </div>
+
+  <h2>Temperature setting</h2>
+  <div class="levels" id="levels"></div>
+  <div class="msg" id="msg"></div>
+  <div class="flags" id="flags"></div>
+</main>
+<script>
+const LEVELS = [
+  ["coldest", "Coldest", 2, -24], ["colder", "Colder", 4, -20],
+  ["colder2", "Colder (step 3)", 6, -18], ["cold", "Cold", 8, -16],
+];
+const $ = id => document.getElementById(id);
+const toF = c => Math.round(c * 9 / 5 + 32);
+let state = null, busy = false;
+
+function render() {
+  const s = state;
+  const mode = s?.mode || "";
+  const fridgeHalf = mode === "REF/REF", freezerHalf = mode === "FRZ/FRZ";
+  $("lname").textContent = mode === "REF/FRZ" ? "Upper (fridge)" : "Upper";
+  $("rname").textContent = mode === "REF/FRZ" ? "Lower (freezer)" : "Lower";
+  for (const [id, v] of [["left", s?.upper_C], ["right", s?.lower_C]]) {
+    $(id).textContent = v == null ? "–" : v + "°C";
+    $(id + "F").textContent = v == null ? "" : toF(v) + "°F";
+  }
+  $("sub").textContent = s ? "Mode " + (mode || "unknown") + " (change mode on the panel)" : "Connecting…";
+  const box = $("levels"); box.innerHTML = "";
+  for (const [key, name, fc, zc] of LEVELS) {
+    const b = document.createElement("button");
+    const range = fridgeHalf ? `${fc}°C / ${toF(fc)}°F`
+                : freezerHalf ? `${zc}°C / ${toF(zc)}°F`
+                : `fridge ${fc}°C · freezer ${zc}°C`;
+    b.innerHTML = `<span class="name">${name}</span><span class="range">${range}</span>`;
+    b.className = s?.level === key ? "on" : "";
+    b.disabled = busy || !s;
+    b.onclick = () => setLevel(key, name);
+    box.appendChild(b);
+  }
+  const flags = [];
+  if (s?.holiday) flags.push("Holiday mode on");
+  if (s?.energy_saving) flags.push("Energy saving on");
+  if (s?.quick_freeze) flags.push("Quick freeze on");
+  if (s?.error) flags.push("⚠ Fridge reports an error");
+  $("flags").textContent = flags.join(" · ");
+}
+
+function say(text, err) { $("msg").textContent = text; $("msg").className = "msg" + (err ? " err" : ""); }
+
+async function call(method, url) {
+  const r = await fetch(url, { method });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function refresh() {
+  if (busy) return;
+  try { state = await call("GET", "/api/state"); say("Updated " + new Date().toLocaleTimeString()); }
+  catch (e) { say("Can't reach the fridge: " + e.message, true); }
+  render();
+}
+
+async function setLevel(key, name) {
+  if (state?.level === key) return;
+  busy = true; render(); say("Setting " + name + "…");
+  try {
+    state = await call("POST", "/api/level/" + key);
+    say(state.level === key ? name + " set ✓" : "Sent, but the fridge reports " + state.level, state.level !== key);
+  } catch (e) { say("Failed: " + e.message, true); }
+  busy = false; render();
+}
+
+render(); refresh(); setInterval(refresh, 60000);
+</script>
+</body>
+</html>
