@@ -113,6 +113,10 @@ This is an inference: Midea's script doesn't name the byte. Observed on one frid
 it read −25 °C while cooling. During a long defrost it rose to 0 °C and stayed there
 while frost melted, then went to +1 / +2 °C, while both compartments warmed. Bytes
 1-5 changed step by step during that defrost (possibly a stage indicator; unconfirmed).
+The defrost then ended by itself, with no reset: the coil fell from +1 °C to −13 °C
+within minutes as the compressor restarted, and the compartments began cooling.
+That full cycle is why this byte is treated as the coil sensor. The whole defrost
+took about 1.5 hours, after a morning of frequent door openings.
 `fridge.py` calls it "defrosting" when the coil is ≥ −5 °C and warmer than both
 compartments, and "cooling" when it is more than 2 °C colder than both.
 
