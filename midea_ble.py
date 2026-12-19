@@ -14,6 +14,7 @@ import asyncio
 import json
 import re
 import sys
+import time
 from hashlib import md5
 from pathlib import Path
 from secrets import token_bytes
@@ -168,6 +169,15 @@ class Session:
         return serial
 
 
+def midea_timezone_code():
+    """The app's MSTimeZone code for this computer's standard (non-DST) UTC offset:
+    0 = UTC, 1..12 = UTC+1..+12, 13..24 = UTC-1..-12. Half-hour zones round."""
+    hours_east = round(-time.timezone / 3600)
+    if hours_east == 0:
+        return 0
+    return hours_east if hours_east > 0 else 12 - hours_east
+
+
 def wifi_payload(ssid, password, bssid_str, mode, *, function_set=False, region=False,
                  security=0, channel=0, ext=None):
     """0x69 CONNECT body, as built by NetHome Plus MSDeviceBleConfig1Task.
@@ -189,7 +199,7 @@ def wifi_payload(ssid, password, bssid_str, mode, *, function_set=False, region=
         chans = ext.get("channels", [(1, 11, 36, 0), (36, 4, 36, 0), (52, 4, 24, 1),
                                      (100, 11, 24, 1), (149, 5, 36, 0)])
         body += bytes([ext.get("function_type", 2)]) + ext.get("country", "US").encode()[:2]
-        body += bytes([ext.get("timezone", 17), len(dom)]) + dom
+        body += bytes([ext.get("timezone", midea_timezone_code()), len(dom)]) + dom
         body += int(ext.get("port", 443)).to_bytes(2, "little")
         body += bytes([len(chans)]) + b"".join(bytes(c) for c in chans)
         if region:

@@ -1,0 +1,51 @@
+name: Model report
+description: Tell us whether this works with your Midea fridge (works, partly works, or doesn't)
+title: "[Model] "
+labels: ["model report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Reports like this are how support for more models grows.
+        **Before posting, remove anything private:** Wi-Fi name/password, email, serial
+        numbers, IP addresses, tokens and keys. Never paste files from `private/`.
+  - type: input
+    id: model
+    attributes:
+      label: Model number
+      description: From the label inside the fridge, e.g. MRU21C7BST
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: Wi-Fi module and BLE id type (optional)
+      description: e.g. MWB-S-WB01. `midea_ble.py probe` prints the module type
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far did it get?
+      options:
+        - Everything works (status and set)
+        - Status works, set is refused by the safeguard
+        - Status works, but values look wrong
+        - Linking failed (Bluetooth, Wi-Fi or cloud step)
+        - Fridge not found over Bluetooth
+    validations:
+      required: true
+  - type: textarea
+    id: panel
+    attributes:
+      label: What the panel shows
+      description: Mode and TEMP step lit on the panel (a photo helps), and how many TEMP steps it has
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `python fridge.py status -v`
+      description: Check it for anything private first
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else (errors, OS, Python version, router)
+      render: text

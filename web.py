@@ -43,6 +43,8 @@ class FridgeLink:
         async def job():
             try:
                 return await asyncio.wait_for(make(await self._lan()), 25)
+            except fridge.Unsupported:
+                raise
             except Exception:
                 if self.lan is not None:  # drop a broken connection; next call reconnects
                     fridge.close(self.lan)
@@ -79,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, fn):
         try:
             self.reply(200, json.dumps(fn()).encode())
+        except fridge.Unsupported as e:  # safeguard refused a change; reading still works
+            self.reply(409, json.dumps({"error": str(e)}).encode())
         except Exception as e:  # report fridge/network problems to the page
             msg = f"{type(e).__name__}: {e}".rstrip(": ")
             print("fridge error:", msg, flush=True)

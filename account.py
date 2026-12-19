@@ -22,33 +22,47 @@ def gen_password():
             return p
 
 
+async def signup(email, country="US"):
+    """Send Midea's verification code to email and save a generated password."""
+    async with httpx.AsyncClient() as http:
+        acc = {"email": email, "password": gen_password(), "country": country}
+        sh = SmartHome(http)
+        await sh.prepare_registration(email, country)
+        await sh.send_code(email)
+        acc["device_id"], acc["signup_base_url"] = sh.device_id, sh.base_url
+        config.save("account.json", acc)
+
+
+async def verify(code):
+    async with httpx.AsyncClient() as http:
+        acc = config.load("account.json")
+        sh = SmartHome(http, acc["device_id"], acc["signup_base_url"])
+        rc = await sh.verify_code(acc["email"], code.strip())
+        await sh.register(acc["email"], acc["password"], rc, acc["country"])
+        acc["registered"] = True
+        config.save("account.json", acc)
+
+
+async def check_login():
+    async with httpx.AsyncClient() as http:
+        acc = config.load("account.json")
+        sh = SmartHome(http, acc["device_id"])
+        await sh.login(acc["email"], acc["password"])
+        return await sh.appliances()
+
+
 async def main():
     cmd = sys.argv[1]
-    async with httpx.AsyncClient() as http:
-        if cmd == "signup":
-            email = sys.argv[2]
-            country = sys.argv[3] if len(sys.argv) > 3 else "US"
-            acc = {"email": email, "password": gen_password(), "country": country}
-            sh = SmartHome(http)
-            await sh.prepare_registration(email, acc["country"])
-            await sh.send_code(email)
-            acc["device_id"], acc["signup_base_url"] = sh.device_id, sh.base_url
-            config.save("account.json", acc)
-            print("Verification code sent to", email)
-            print("Account password generated and saved in private/account.json")
-        elif cmd == "verify":
-            acc = config.load("account.json")
-            sh = SmartHome(http, acc["device_id"], acc["signup_base_url"])
-            rc = await sh.verify_code(acc["email"], sys.argv[2])
-            await sh.register(acc["email"], acc["password"], rc, acc["country"])
-            acc["registered"] = True
-            config.save("account.json", acc)
-            print("Account created.")
-        elif cmd == "login":
-            acc = config.load("account.json")
-            sh = SmartHome(http, acc["device_id"])
-            await sh.login(acc["email"], acc["password"])
-            print("Login OK. Appliances:", await sh.appliances())
+    if cmd == "signup":
+        await signup(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "US")
+        print("Verification code sent to", sys.argv[2])
+        print("Account password generated and saved in private/account.json")
+    elif cmd == "verify":
+        await verify(sys.argv[2])
+        print("Account created.")
+    elif cmd == "login":
+        apps = await check_login()
+        print(f"Login OK. {len(apps)} appliance(s) linked.")
 
 
 if __name__ == "__main__":

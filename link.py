@@ -3,7 +3,7 @@ SmartHome account (no app), then fetch and verify the local LAN token/key.
 
 Run near the fridge after holding MODE for 3 s (Wi-Fi icon blinking). When asked,
 open and close the fridge door once. If that window expires, run finish.py.
- Order follows the SmartHome app:
+Order follows the SmartHome app:
 login -> BLE Wi-Fi write -> cloud lookup immediately -> bind -> confirm -> token.
 """
 import asyncio
@@ -28,7 +28,7 @@ async def ble_provision():
         payload = mb.wifi_payload(cfg["ssid"], cfg["password"], dev.address, 1,
                                   function_set=bool(flags & 4), region=bool(flags & 8),
                                   security=int(cfg.get("security", 0)), channel=0,
-                                  ext=cfg.get("ble_ext"))
+                                  ext={"country": cfg.get("country", "US"), **cfg.get("ble_ext", {})})
         rc = bytes.fromhex(config.load("random_code.json")["random_code"])
         await s.send(0x69, payload, s.key)
         ack = await s.reply(0x69, s.key)

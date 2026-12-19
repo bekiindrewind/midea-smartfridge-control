@@ -30,7 +30,7 @@ while it is in pairing mode (hold **MODE** 3 s; the Wi-Fi icon blinks).
 this random code during binding, so it is saved (`private/random_code.json`).
 
 With **function set**, append:
-`functionType(1)=2 (overseas)`, `country(2)="US"`, `timezone(1)=17` (UTC-5),
+`functionType(1)=2 (overseas)`, `country(2)="US"`, `timezone(1)` (17 here = UTC−5; computed from the computer clock: UTC+h → h, UTC−h → 12+h, UTC → 0),
 `len(domain)`, `domain="module.appsmb.com"`, `port(LE16)=443`,
 `nChannels`, then per channel `(first, count, txPower, dfs)`:
 `(1,11,36,0) (36,4,36,0) (52,4,24,1) (100,11,24,1) (149,5,36,0)`.

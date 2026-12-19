@@ -147,11 +147,42 @@ async def read_state(lan):
     return summarize(await read_general(lan))
 
 
+class Unsupported(Exception):
+    """The fridge doesn't look like a model this tool has been verified on."""
+
+
+def check_can_set(st):
+    """Refuse to change settings unless the fridge's state matches the tested layout.
+
+    A different model could use other set points or another message layout, and a
+    control message is built from the current state. So the current state must be
+    one this tool understands: a known TEMP step, a known convertible mode and no
+    error flag. Otherwise only reading is allowed.
+    """
+    s = summarize(st)
+    problems = []
+    if len(st) <= 105 or s["mode"] is None:
+        problems.append("convertible mode byte not recognised")
+    if s["level"] is None:
+        problems.append(f"current set points ({s['set_fridge_C']} C / {s['set_freezer_C']} C) "
+                        "are not one of the known TEMP steps")
+    if s["error"]:
+        problems.append("the fridge reports an error")
+    if problems:
+        raise Unsupported("Not changing anything: " + "; ".join(problems) + ". Reading still "
+                          "works. Please open a \"Model report\" issue on GitHub with the output of "
+                          "`python fridge.py status -v` (see README).")
+    return s
+
+
 async def apply_level(lan, name):
     """Change only the temperature step; returns the state read back afterwards."""
     if name not in LEVELS:
         raise ValueError(f"unknown level {name!r}; use one of {', '.join(LEVELS)}")
     st = await read_general(lan)
+    before = check_can_set(st)
+    if before["level"] == name:
+        return before
     body = bytearray(61)
     for i, m in CONTROL_MASKS.items():
         if i < len(st):
@@ -160,28 +191,26 @@ async def apply_level(lan, name):
     body[2] = (((-12 - freezer_c) & 0x0F) << 4) | (fridge_c & 0x0F)
     await lan.send(control_frame(body))
     await asyncio.sleep(2)
-    return summarize(await read_general(lan))
+    after = summarize(await read_general(lan))
+    if after["mode"] != before["mode"]:  # should never happen; stop loudly if it does
+        raise RuntimeError(f"mode changed from {before['mode']} to {after['mode']}; "
+                           "check the panel and please report this on GitHub")
+    return after
 
 
 async def set_level(name):
-    fridge_c, freezer_c = LEVELS[name]
     lan = await connect()
-    st = await read_general(lan)
-    body = bytearray(61)
-    for i, m in CONTROL_MASKS.items():
-        if i < len(st):
-            body[i] = st[i] & m
-    old = body[2]
-    body[2] = (((-12 - freezer_c) & 0x0F) << 4) | (fridge_c & 0x0F)
-    print(f"temperature byte {old:#04x} -> {body[2]:#04x} ({name}: {fridge_c}C / {freezer_c}C)")
-    for r in await lan.send(control_frame(body)):
-        r = bytes(r)
-        print("reply:", r.hex())
-    await asyncio.sleep(2)
-    after = await read_general(lan)
-    print("now:", {k: v for k, v in decode_general(after).items()
-                   if k.endswith("_set_C") or k.endswith("_mode") or "power" in k})
-    close(lan)
+    try:
+        s = await apply_level(lan, name)
+    except Unsupported as e:
+        raise SystemExit(str(e))
+    finally:
+        close(lan)
+    if s["level"] == name:
+        print(f"TEMP step is now {name} (fridge target {s['set_fridge_C']} C, "
+              f"freezer target {s['set_freezer_C']} C). Mode unchanged: {s['mode']}.")
+    else:
+        print(f"Sent, but the fridge reports step {s['level']}. Check the panel.")
 
 
 async def snapshot(label):

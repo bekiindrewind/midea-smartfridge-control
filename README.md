@@ -79,72 +79,36 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 1. Your settings
+### Guided setup (recommended)
 
-Copy the example and fill in your Wi-Fi details:
+Stand near the fridge with your computer, Bluetooth on, and run:
 
 ```sh
-mkdir private
-copy examples\setup.example.json private\setup.json     # macOS/Linux: cp
+python setup_fridge.py
 ```
 
-```json
-{
-  "ssid": "YourWiFiName",
-  "password": "YourWiFiPassword",
-  "time_zone": "America/New_York",
-  "name": "Fridge"
-}
-```
+It walks you through everything:
+
+1. **Your Wi-Fi.** You type the name and password (the password is hidden).
+2. **The Midea account.** You give an email address. Midea emails a 6-digit code,
+   and you type it in. A strong password is generated for you.
+3. **Pairing.** It tells you when to **hold MODE for 3 seconds** (until the Wi-Fi
+   icon blinks) and when to **open the fridge door once** to confirm ownership.
+4. **A check.** It reads the fridge over your network and shows its status.
+
+If anything goes wrong, fix it (see [Troubleshooting](#troubleshooting)) and run
+it again. Steps that are already done are skipped.
 
 Everything the tool saves goes into `private/`: your Wi-Fi password, the account
 login and the fridge's key. That folder is in `.gitignore`. **Never commit or
 share it.**
 
-### 2. Create the Midea account (no app)
+> Outside the US? Enter your country code when asked. The Bluetooth step also
+> uses some US region values by default (the time zone is taken from your
+> computer). See [docs/protocol.md](docs/protocol.md#0x69-wi-fi-payload) to
+> override them. This hasn't been tested outside the US.
 
-```sh
-python account.py signup you+midea@example.com
-# check your email for the 6-digit code
-python account.py verify 123456
-python account.py login        # optional check
-```
-
-A strong random password is generated and saved in `private/account.json`. You
-never need to type it.
-
-> Outside the US? Pass your country code: `python account.py signup EMAIL GB`.
-> The Bluetooth step also uses US region values by default. See
-> [docs/protocol.md](docs/protocol.md#0x69-wi-fi-payload) to override them. This
-> hasn't been tested outside the US.
-
-### 3. Put the fridge in pairing mode
-
-Open the fridge and find the control panel (touch it to wake it). **Hold MODE for
-3 seconds** until the Wi-Fi icon blinks. Stand near the fridge with the computer.
-
-Optional, read-only check that your computer can see it:
-
-```sh
-python scan.py 30          # listens only, sends nothing
-python midea_ble.py probe  # connects over Bluetooth and reads the module's identity; changes nothing
-```
-
-### 4. Link it
-
-```sh
-python link.py
-```
-
-This sends your Wi-Fi details over Bluetooth, waits for the fridge to check in
-with the cloud, and links it to your account. When it prints **"CONFIRM ON
-FRIDGE"**, **open the fridge door once and close it**. The tool then finds the
-fridge on your network and saves `private/fridge.json`.
-
-If the confirmation window runs out before anyone opens the door, run
-`python finish.py` and open the door when it says so.
-
-### 5. Use it
+### Use it
 
 ```sh
 python fridge.py status
@@ -160,6 +124,32 @@ Flags:         none
 ```
 
 The panel buttons keep working as normal alongside the tool.
+
+**Model safeguard.** `set` only changes anything when the fridge's current state
+matches the layout this tool was verified on: a known TEMP step, a known
+convertible mode and no error flag. On any other fridge it refuses and stays
+read-only, and it asks you to file a model report. After a change it reads the
+state back and stops loudly if anything other than the TEMP step changed.
+
+<details>
+<summary>Manual setup (the individual steps the guided setup runs)</summary>
+
+1. Copy `examples/setup.example.json` to `private/setup.json` and fill in your
+   Wi-Fi name and password (optional: `"country": "US"`).
+2. Create the account:
+   ```sh
+   python account.py signup you+midea@example.com   # Midea emails a 6-digit code
+   python account.py verify 123456
+   python account.py login                          # optional check
+   ```
+3. Hold **MODE** for 3 s until the Wi-Fi icon blinks. Optional read-only checks:
+   `python scan.py 30` (listens only) and `python midea_ble.py probe` (reads the
+   module's identity, changes nothing).
+4. `python link.py`. When it prints **"CONFIRM ON FRIDGE"**, open the fridge door
+   once and close it. If the window runs out, run `python finish.py` and open the
+   door when it says so.
+
+</details>
 
 ## Web page
 
@@ -192,6 +182,14 @@ The tool was built for a fridge with food in it, so it is deliberately cautious:
 If you research new fields, take snapshots (`fridge.py snapshot` / `diff`, which
 are read-only) while pressing panel buttons. Don't send experimental bytes.
 
+## Other models: please report
+
+If you try this on any Midea fridge, open a
+[**Model report**](../../issues/new?template=model-report.yml) issue and say how far
+it got, even if it didn't work. Include `python fridge.py status -v` output and
+what the panel shows. Remove anything private first. Never paste files from
+`private/`. That's how support for more models grows.
+
 ## Troubleshooting
 
 | Problem | What to try |
@@ -199,9 +197,10 @@ are read-only) while pressing panel buttons. Don't send experimental bytes.
 | `Fridge not found over Bluetooth` | Hold MODE 3 s until the Wi-Fi icon blinks. Move closer. Turn Bluetooth on. |
 | Wi-Fi reply `country code error` | Your module wants the extended payload. This is automatic when its flags say so; see the protocol notes. |
 | Status error 2 (router connect failed) | Wrong password, a 5 GHz-only network, or WPA3-only security. |
-| Fridge joins Wi-Fi, then drops off after a few minutes | The cloud link didn't finish. Run `link.py` again, or `finish.py` if it got as far as binding. |
+| Fridge joins Wi-Fi, then drops off after a few minutes | The cloud link didn't finish. Run `setup_fridge.py` again. |
 | `TimeoutError` / page says it can't reach the fridge | Too many open connections. Wait a minute and try again. Only one `web.py` should run at a time. |
-| The fridge's IP address changed | Reserve its address in your router, or run `link.py` again to rediscover it. |
+| The fridge's IP address changed | Reserve its address in your router, or run `setup_fridge.py` again and choose to re-pair. |
+| `set` says "Not changing anything" | The model safeguard didn't recognise your fridge's state. Reading still works. Please file a model report. |
 
 ## Files
 
@@ -211,6 +210,7 @@ are read-only) while pressing panel buttons. Don't send experimental bytes.
 | `midea_ble.py` | Bluetooth setup protocol (`probe` is read-only) |
 | `account.py` | Create and check the SmartHome account |
 | `smarthome_cloud.py` | SmartHome cloud API client (setup only) |
+| `setup_fridge.py` | Guided one-time setup (runs the steps below in order) |
 | `link.py`, `finish.py` | One-time Wi-Fi + account link, and the local key fetch |
 | `fridge.py` | Local status and control, plus `snapshot`/`diff` research tools |
 | `web.py`, `web.html` | Local web page |
