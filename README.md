@@ -15,6 +15,13 @@ haven't been tried. Please report what you find.
 > change as little as possible (see [Safety](#safety)). Still, it comes with no
 > warranty.
 
+> **You will need a Midea SmartHome account, and that part is unavoidable.** The
+> fridge's Wi-Fi module only stays connected once it's registered to an account,
+> and Midea only hands over the fridge's local key to the account it's linked to.
+> You don't need the app: the tool creates the account from your computer. You
+> do need an email address you can check, because Midea sends a one-time
+> verification code to it during setup.
+
 ## What it can do
 
 | | |
