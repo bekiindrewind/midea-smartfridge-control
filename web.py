@@ -34,6 +34,7 @@ DOOR_ALARM_SECONDS = 120
 DEFROST_LONG_MINUTES = 90      # a defrost normally takes 20-45 min
 RECOVERY_MINUTES = 120         # after a defrost, allow this long to cool back down
 CRITICAL_WARM_C = -5           # a freezer above this always alerts, defrost or not
+SWITCH_HOURS = 6               # freezer -> fridge: hold "below freezing" alerts this long
 TREND_MINUTES = 10             # compare with the reading this long ago
 DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
 ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open spikes pass)
@@ -85,6 +86,8 @@ class Monitor:
         self.door_since = {"upper": None, "lower": None}
         self.defrost_since = None
         self.defrost_ended = None
+        self.roles = {}            # half -> "fridge"/"freezer" at the last check
+        self.switched = {}         # half -> time it went from freezer to fridge
         self.recent = []           # (time, upper_C, lower_C) for the trend, last 30 min
         self.history = self._load_history()
         self.last_sample = self.history[-1][0] if self.history else 0
@@ -93,7 +96,8 @@ class Monitor:
     def export(self):
         with self.mutex:
             return {"door_since": self.door_since, "defrost_since": self.defrost_since,
-                    "defrost_ended": self.defrost_ended, "recent": self.recent}
+                    "defrost_ended": self.defrost_ended, "recent": self.recent,
+                    "roles": self.roles, "switched": self.switched}
 
     def restore(self, d):
         with self.mutex:
@@ -101,6 +105,25 @@ class Monitor:
             self.defrost_since = d.get("defrost_since")
             self.defrost_ended = d.get("defrost_ended")
             self.recent = [tuple(r) for r in d.get("recent") or []]
+
+    def restore_roles(self, d):
+        """Safe to restore at any age: a mode change while we were off still counts."""
+        with self.mutex:
+            self.roles = dict(d.get("roles") or {})
+            self.switched = dict(d.get("switched") or {})
+
+    def _track_switch(self, s, now):
+        """List halves still warming up after a freezer -> fridge switch. Ends at the
+        first reading of -1 C or warmer, or after SWITCH_HOURS."""
+        for half, role in zip(("upper", "lower"), fridge.ROLES.get(s["mode"], ())):
+            if role == "fridge" and self.roles.get(half) == "freezer":
+                self.switched[half] = now
+            self.roles[half] = role
+            t = s[f"{half}_C"]
+            if half in self.switched and (role != "fridge" or (t is not None and t >= -1)
+                                          or now - self.switched[half] > SWITCH_HOURS * 3600):
+                del self.switched[half]
+        s["warming_up"] = sorted(self.switched)
 
     @staticmethod
     def _load_history():
@@ -135,6 +158,7 @@ class Monitor:
     def update(self, s):
         now = time.time()
         with self.mutex:
+            self._track_switch(s, now)
             for half in ("upper", "lower"):
                 if s[f"{half}_door_open"]:
                     self.door_since[half] = self.door_since[half] or now
@@ -337,6 +361,8 @@ class Alerts:
             it["text"] = text
             if now - it["since"] >= ISSUE_DELAY_SECONDS and (
                     it["sent"] is None or now - it["sent"] >= ISSUE_REPEAT_SECONDS):
+                if "below freezing" in text and text.split()[0].lower() in st.get("warming_up", ()):
+                    continue  # just switched from freezer to fridge; still warming up
                 note, expected = self._context(st, text)
                 if quiet and expected:
                     continue  # option 2: a normal defrost/recovery; check again next poll
@@ -378,6 +404,7 @@ def load_state():
     fresh = time.time() - data.get("saved", 0) <= STATE_MAX_AGE
     if fresh:
         MONITOR.restore(data.get("monitor") or {})
+    MONITOR.restore_roles(data.get("monitor") or {})
     ALERTS.restore(data.get("alerts") or {}, fresh)
     age = int((time.time() - data.get("saved", 0)) / 60)
     print(f"Restored saved state from {age} min ago" + ("" if fresh else " (alert history only; timers too old)"),

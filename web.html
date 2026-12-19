@@ -87,6 +87,7 @@
   .levels button:disabled { opacity:.55; cursor:wait; }
   .name { font-weight:600; }
   .range { color:var(--mute); font-size:14px; }
+  .lvwarn { display:block; color:var(--crit); font-size:13px; margin-top:2px; }
   .msg { margin-top:10px; min-height:1.4em; font-size:14px; }
   .err { color:var(--crit); }
   .flags { margin-top:10px; color:var(--mute); font-size:14px; }
@@ -207,7 +208,8 @@ function render() {
     $("healthText").innerHTML = `<b>All OK</b><div class="note">No faults or alarms reported, and temperatures are in range for the mode.</div>`;
   } else {
     box.className = "card health bad"; box.firstElementChild.textContent = "⚠";
-    $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+    $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
+      (s.warming_up?.length ? `<div class="note">The ${s.warming_up.join(" and ")} section was just switched from freezer to fridge. Below freezing is normal while it warms up.</div>` : "");
   }
 
   // cooling / defrost estimate
@@ -232,11 +234,13 @@ function render() {
 
   // TEMP steps
   const fridgeOnly = mode === "REF/REF", freezerOnly = mode === "FRZ/FRZ";
+  const fridgeWarn = fc => !mode.includes("REF") || fc <= 4 ? "" :
+    `<span class="lvwarn">⚠ ${fc > 7 ? "Too warm for a fridge" : "Warmer than advised for a fridge"}</span>`;
   const box2 = $("levels"); box2.innerHTML = "";
   for (const [key, name, fc, zc] of LEVELS) {
     const b = document.createElement("button");
     const range = fridgeOnly ? `${fc}°C / ${toF(fc)}°F` : freezerOnly ? `${zc}°C / ${toF(zc)}°F` : `fridge ${fc}°C · freezer ${zc}°C`;
-    b.innerHTML = `<span class="name">${name}</span><span class="range">${range}</span>`;
+    b.innerHTML = `<span><span class="name">${name}</span>${fridgeWarn(fc)}</span><span class="range">${range}</span>`;
     b.className = s?.level === key ? "on" : "";
     b.disabled = busy || !s;
     b.onclick = () => setLevel(key, name);
@@ -388,7 +392,8 @@ function drawChart() {
   for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
   const labels = ends.map(e => `<text class="endlab" x="${m.l + iw + 6}" y="${e.y + 4}">${e.name} ${e.v}°</text>`).join("");
   const gLines = gl.map(q => `<line x1="${m.l}" x2="${m.l + iw}" y1="${Y(q.v)}" y2="${Y(q.v)}" stroke="var(${q.color})" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 5"/>`).join("");
-  const gText = gl.map(q => `<text class="guidelab" x="${m.l + 4}" y="${Y(q.v) - 5}">${q.text}</text>`).join("");
+  const under = q => gl.some(o => o.v > q.v && Y(q.v) - Y(o.v) < 16);  // label below its line if another is just above
+  const gText = gl.map(q => `<text class="guidelab" x="${m.l + 4}" y="${Y(q.v) + (under(q) ? 14 : -5)}">${q.text}</text>`).join("");
   svg.innerHTML = `<g class="axis">${g}</g>${gLines}${lines}${gText}${labels}
     <line id="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="var(--mute)" stroke-width="1" style="display:none"/>
     <circle id="d1" r="4" fill="var(--s1)" stroke="var(--card)" stroke-width="2" style="display:none"/>

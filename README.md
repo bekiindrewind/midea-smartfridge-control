@@ -231,6 +231,10 @@ a normal defrost (under 90 minutes) and while the fridge is clearly cooling back
 afterwards. You'll still be alerted if a defrost runs long, the recovery stalls, or a
 freezer passes −5 °C.
 
+**Switching a section from freezer to fridge.** It starts far below freezing, so the
+"below freezing" alert is held until the section first reaches −1 °C, for up to 6 hours.
+The page also marks TEMP steps that are too warm for a fridge section (above 4 °C).
+
 Speech is generated with Google's text-to-speech service and played locally. There
 are no announcements from 22:00 to 07:00 (`quiet_hours`); phone alerts still come.
 Volume is set to `speaker_volume` and then restored.
