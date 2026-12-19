@@ -35,6 +35,11 @@ DEFAULTS = {
     "speaker_volume": 0.6,     # 0.0-1.0, restored afterwards
     "quiet_hours": [22, 7],    # no announcements from 22:00 to 07:00 (push still sent)
     "fridge_name": "garage fridge",
+    # False: every lasting warm spell alerts, with the trend ("cooling down: -5 C 10 min ago").
+    # True: skip warm alerts during a normal defrost (< 90 min) or while it is clearly
+    # cooling back down within 2 h after one. A stuck defrost, a stalled recovery, or a
+    # freezer above -5 C still alerts.
+    "quiet_during_defrost": False,
 }
 
 

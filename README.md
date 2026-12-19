@@ -220,6 +220,13 @@ python notify.py setup "Kitchen speaker"       # choose one
 python notify.py test-speaker
 ```
 
+**Warm alerts and defrosts.** Each "too warm" alert says which way the temperature
+is heading, for example *"Cooling down: −5 C 10 min ago; a defrost ended 9 min ago."*
+Set `"quiet_during_defrost": true` in `private/notify.json` to skip warm alerts during
+a normal defrost (under 90 minutes) and while the fridge is clearly cooling back down
+afterwards. You'll still be alerted if a defrost runs long, the recovery stalls, or a
+freezer passes −5 °C.
+
 Speech is generated with Google's text-to-speech service and played locally. There
 are no announcements from 22:00 to 07:00 (`quiet_hours`); phone alerts still come.
 Volume is set to `speaker_volume` and then restored.

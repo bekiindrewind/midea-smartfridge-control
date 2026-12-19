@@ -32,6 +32,9 @@ HISTORY_SECONDS = 300
 HISTORY_DAYS = 7
 DOOR_ALARM_SECONDS = 120
 DEFROST_LONG_MINUTES = 90      # a defrost normally takes 20-45 min
+RECOVERY_MINUTES = 120         # after a defrost, allow this long to cool back down
+CRITICAL_WARM_C = -5           # a freezer above this always alerts, defrost or not
+TREND_MINUTES = 10             # compare with the reading this long ago
 DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
 ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open spikes pass)
 ISSUE_REPEAT_SECONDS = 7200
@@ -76,6 +79,8 @@ class Monitor:
         self.state, self.error, self.updated = None, None, 0.0
         self.door_since = {"upper": None, "lower": None}
         self.defrost_since = None
+        self.defrost_ended = None
+        self.recent = []           # (time, upper_C, lower_C) for the trend, last 30 min
         self.history = self._load_history()
         self.last_sample = self.history[-1][0] if self.history else 0
         self.mutex = threading.Lock()
@@ -120,8 +125,25 @@ class Monitor:
                     self.door_since[half] = None
             if s.get("cooling") == "defrosting":
                 self.defrost_since = self.defrost_since or now
+                self.defrost_ended = None
             elif s.get("cooling") == "cooling":
+                if self.defrost_since:
+                    self.defrost_ended = now
                 self.defrost_since = None
+            if self.defrost_ended and now - self.defrost_ended > RECOVERY_MINUTES * 60:
+                self.defrost_ended = None
+            s["after_defrost_minutes"] = (int((now - self.defrost_ended) / 60)
+                                          if self.defrost_ended else None)
+            self.recent = [r for r in self.recent if now - r[0] <= 1800] + [
+                (now, s["upper_C"], s["lower_C"])]
+            for i, half in ((1, "upper"), (2, "lower")):
+                old = next((r for r in self.recent if now - r[0] <= TREND_MINUTES * 60 + 30), None)
+                ago = int((now - old[0]) / 60) if old else 0
+                if old and ago >= TREND_MINUTES - 2 and old[i] is not None and s[f"{half}_C"] is not None:
+                    s[f"{half}_trend"] = {"was": old[i], "minutes": ago,
+                                          "change": s[f"{half}_C"] - old[i]}
+                else:
+                    s[f"{half}_trend"] = None
             s["defrost_minutes"] = int((now - self.defrost_since) / 60) if self.defrost_since else None
             self.state, self.error, self.updated = s, None, now
             self._record(s, now)
@@ -182,6 +204,31 @@ class Alerts:
             f"{name.title()}: {title}", message),
             kwargs={"speak": speak, "priority": priority, "tags": tags}).start()
 
+    @staticmethod
+    def _context(st, text):
+        """Explain a warm reading with the trend and defrost state.
+        Returns (note, expected): expected=True for a normal defrost or recovery."""
+        half = "upper" if text.lower().startswith("upper") else "lower" if text.lower().startswith("lower") else None
+        tr = st.get(f"{half}_trend") if half else None
+        t = st.get(f"{half}_C") if half else None
+        parts = []
+        if tr:
+            c = tr["change"]
+            how = "cooling down" if c <= -1 else "still warming" if c >= 1 else "holding steady"
+            parts.append(f"{how}: {tr['was']} C {tr['minutes']} min ago")
+        dm, am = st.get("defrost_minutes"), st.get("after_defrost_minutes")
+        if dm is not None:
+            parts.append(f"probably a defrost cycle, running {dm} min")
+        elif am is not None:
+            parts.append(f"a defrost ended {am} min ago")
+        joined = "; ".join(parts)
+        note = (" " + joined[:1].upper() + joined[1:] + ".") if parts else ""
+        critical = t is not None and "freezer" in text.lower() and t > CRITICAL_WARM_C
+        expected = not critical and (
+            (dm is not None and dm < DEFROST_LONG_MINUTES)
+            or (am is not None and tr is not None and tr["change"] <= -1))
+        return note, expected
+
     def check(self, snap, last_ok):
         now = time.time()
         name = notify.settings()["fridge_name"]
@@ -227,13 +274,16 @@ class Alerts:
             if text.startswith("Fault status unavailable"):
                 continue  # the fridge sometimes skips that reply; not worth waking anyone
             current["".join(c for c in text if not c.isdigit() and c not in "-.")] = text
+        quiet = bool(notify.settings().get("quiet_during_defrost"))
         for key, text in current.items():
             it = self.issues.setdefault(key, {"since": now, "sent": None, "text": text})
             it["text"] = text
             if now - it["since"] >= ISSUE_DELAY_SECONDS and (
                     it["sent"] is None or now - it["sent"] >= ISSUE_REPEAT_SECONDS):
+                note, expected = self._context(st, text)
+                if quiet and expected:
+                    continue  # option 2: a normal defrost/recovery; check again next poll
                 it["sent"] = now
-                note = (f" Probably a defrost cycle (running {dm} min)." if dm is not None else "")
                 self._send("needs attention", text + "." + note,
                            speak=f"{name.title()} alert. {text}.{note}")
         for key in list(self.issues):
