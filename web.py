@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import config
 import fridge
+import notify
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 PAGE = (Path(__file__).resolve().parent / "web.html").read_bytes()
@@ -30,6 +31,10 @@ POLL_SECONDS = 15
 HISTORY_SECONDS = 300
 HISTORY_DAYS = 7
 DOOR_ALARM_SECONDS = 120
+DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
+ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open spikes pass)
+ISSUE_REPEAT_SECONDS = 7200
+OFFLINE_SECONDS = 600
 HISTORY = config.path("history.csv")
 
 
@@ -115,6 +120,7 @@ class Monitor:
             self._record(s, now)
 
     def poll_forever(self):
+        self.updated = self.updated or time.time()  # offline timer starts now
         while True:
             try:
                 self.update(self.link.run(fridge.read_state))
@@ -122,6 +128,10 @@ class Monitor:
                 with self.mutex:
                     self.error = f"{type(e).__name__}: {e}".rstrip(": ")
                 print(time.strftime("%H:%M:%S"), "fridge error:", self.error, flush=True)
+            try:
+                ALERTS.check(self.snapshot(), self.updated)
+            except Exception as e:  # alerts must never stop monitoring
+                print("alert check failed:", e, flush=True)
             time.sleep(POLL_SECONDS)
 
     def snapshot(self):
@@ -134,7 +144,11 @@ class Monitor:
                 secs = int(now - since) if since else 0
                 doors[half] = {"open": bool(since), "seconds": secs,
                                "alarm": secs >= DOOR_ALARM_SECONDS}
+            ns = notify.settings()
             return {"state": s or None, "doors": doors, "error": self.error,
+                    "alerts": {"push": bool(ns["enabled"] and ns["ntfy_topic"]),
+                               "speaker": ns["speaker"] if ns["enabled"] else None,
+                               "recent": ALERTS.recent},
                     "age_seconds": int(now - self.updated) if self.updated else None,
                     "door_alarm_seconds": DOOR_ALARM_SECONDS}
 
@@ -144,6 +158,74 @@ class Monitor:
             return [r for r in self.history if r[0] >= cutoff]
 
 
+class Alerts:
+    """Turns monitor state into phone/speaker alerts, without repeating itself."""
+
+    def __init__(self):
+        self.door_sent = {"upper": None, "lower": None}   # time of last door alert
+        self.issues = {}                                   # key -> {"since", "sent", "text"}
+        self.offline_sent = False
+        self.recent = []                                   # last alerts, for the page
+
+    def _send(self, title, message, speak=None, priority="high", tags=("warning",)):
+        self.recent = ([{"time": int(time.time()), "title": title, "message": message}]
+                       + self.recent)[:10]
+        name = notify.settings()["fridge_name"]
+        threading.Thread(target=notify.alert, daemon=True, args=(
+            f"{name.title()}: {title}", message),
+            kwargs={"speak": speak, "priority": priority, "tags": tags}).start()
+
+    def check(self, snap, last_ok):
+        now = time.time()
+        name = notify.settings()["fridge_name"]
+        # offline
+        if last_ok and now - last_ok > OFFLINE_SECONDS and not self.offline_sent:
+            self.offline_sent = True
+            self._send("can't reach the fridge",
+                       f"No answer for {int((now - last_ok) / 60)} min. Power, breaker or Wi-Fi?",
+                       speak=f"Warning. I can't reach the {name}. Check its power.")
+        elif self.offline_sent and snap["error"] is None:
+            self.offline_sent = False
+            self._send("back online", "The fridge is answering again.", priority="default",
+                       tags=("white_check_mark",))
+        if not snap["state"] or snap["error"]:
+            return
+        # doors
+        for half, d in snap["doors"].items():
+            last = self.door_sent[half]
+            if d["alarm"] and (last is None or now - last >= DOOR_REPEAT_SECONDS):
+                self.door_sent[half] = now
+                mins = max(1, round(d["seconds"] / 60))
+                self._send(f"{half} door open", f"The {half} door has been open {mins} min.",
+                           speak=f"The {half} door of the {name} has been open for {mins} "
+                                 f"minute{'s' if mins != 1 else ''}.",
+                           priority="urgent", tags=("door", "warning"))
+            elif not d["open"] and last is not None:
+                self.door_sent[half] = None
+                self._send(f"{half} door closed", f"The {half} door is closed again.",
+                           priority="default", tags=("white_check_mark",))
+        # health problems that persist
+        current = {}
+        for text in snap["state"]["health"]["issues"]:
+            if text.startswith("Fault status unavailable"):
+                continue  # the fridge sometimes skips that reply; not worth waking anyone
+            current["".join(c for c in text if not c.isdigit() and c not in "-.")] = text
+        for key, text in current.items():
+            it = self.issues.setdefault(key, {"since": now, "sent": None, "text": text})
+            it["text"] = text
+            if now - it["since"] >= ISSUE_DELAY_SECONDS and (
+                    it["sent"] is None or now - it["sent"] >= ISSUE_REPEAT_SECONDS):
+                it["sent"] = now
+                self._send("needs attention", text, speak=f"{name.title()} alert. {text}.")
+        for key in list(self.issues):
+            if key not in current:
+                if self.issues[key]["sent"] is not None:
+                    self._send("back to normal", f"Cleared: {self.issues[key]['text']}",
+                               priority="default", tags=("white_check_mark",))
+                del self.issues[key]
+
+
+ALERTS = Alerts()
 LINK = FridgeLink()
 MONITOR = Monitor(LINK)
 
@@ -177,6 +259,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
+        if self.path == "/api/test-alert":
+            ALERTS._send("test alert", "Test from the fridge page. Alerts reach this phone.",
+                         speak=f"This is a test of the {notify.settings()['fridge_name']} alert.",
+                         priority="default", tags=("white_check_mark",))
+            return self.send_json({"ok": True})
         if not self.path.startswith("/api/level/"):
             return self.send_json({"error": "not found"}, 404)
         name = self.path.rsplit("/", 1)[1]

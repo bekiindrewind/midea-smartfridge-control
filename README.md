@@ -189,6 +189,45 @@ Notes:
   The Health panel covers the self-check locally. For real energy figures, use a
   smart plug with energy monitoring.
 
+## Alerts: phone notifications and Google Home announcements
+
+While `web.py` runs, it can alert you when:
+
+- a **door has been open 2 minutes** (repeated every 10 minutes, then "door closed");
+- a **health problem lasts 15 minutes**, such as a section too warm or a fault from the
+  fridge (then "back to normal");
+- the **fridge can't be reached for 10 minutes** (power, breaker or Wi-Fi).
+
+**Phone (Android or iPhone):** install the free [ntfy](https://ntfy.sh) app, then:
+
+```sh
+python notify.py setup               # prints your private topic name
+```
+
+In the app, tap **+**, type the topic name exactly, leave "Use another server" off,
+and subscribe. Anyone who knows the topic can read your alerts, so keep it private.
+Messages go through the public ntfy.sh server, or set `ntfy_server` in
+`private/notify.json` to your own.
+
+**Speaker (Google Home, Nest, any Chromecast audio device):**
+
+```sh
+python notify.py speakers                      # list devices on your network
+python notify.py setup "Kitchen speaker"       # choose one
+python notify.py test-speaker
+```
+
+Speech is generated with Google's text-to-speech service and played locally. There
+are no announcements from 22:00 to 07:00 (`quiet_hours`); phone alerts still come.
+Volume is set to `speaker_volume` and then restored.
+
+Test both from the page with **Send test alert**. If you change settings, restart
+`web.py`.
+
+> Alerts only work while something at home runs `web.py`. A laptop that sleeps or
+> leaves the house will miss them. For round-the-clock alerts, run it on an always-on
+> device such as a Raspberry Pi.
+
 ## Safety
 
 The tool was built for a fridge with food in it, so it is deliberately cautious:
@@ -236,7 +275,8 @@ what the panel shows. Remove anything private first. Never paste files from
 | `setup_fridge.py` | Guided one-time setup (runs the steps below in order) |
 | `link.py`, `finish.py` | One-time Wi-Fi + account link, and the local key fetch |
 | `fridge.py` | Local status and control, plus `snapshot`/`diff` research tools |
-| `web.py`, `web.html` | Local web page |
+| `web.py`, `web.html` | Local web page, monitoring and alert rules |
+| `notify.py` | Phone push (ntfy) and Google Home / Nest announcements |
 | `config.py` | Reads and writes your `private/` files |
 | `docs/protocol.md` | Everything learned about the protocol |
 

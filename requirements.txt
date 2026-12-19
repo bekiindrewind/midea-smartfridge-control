@@ -3,3 +3,5 @@ cryptography>=42
 pycryptodome>=3.20
 httpx>=0.27
 msmart-ng==2025.12.0
+pychromecast>=13       # optional: spoken alerts on Google Home / Nest
+gTTS>=2.5              # optional: spoken alerts

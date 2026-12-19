@@ -99,6 +99,13 @@
   <h2>Health</h2>
   <div class="card health" id="health"><span class="icon" aria-hidden="true">…</span><div id="healthText">Checking…</div></div>
 
+  <h2>Alerts</h2>
+  <div class="card">
+    <div id="alertSetup" class="sub">…</div>
+    <div class="tabs" style="margin-top:10px"><button type="button" id="testAlert">Send test alert</button><span class="sub" id="testMsg"></span></div>
+    <div id="recent" class="sub"></div>
+  </div>
+
   <h2>Temperature history</h2>
   <div class="card">
     <div class="tabs">
@@ -166,6 +173,15 @@ function render() {
     $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
   }
 
+  // alerts
+  const al = snap?.alerts;
+  if (al) {
+    $("alertSetup").innerHTML = `Phone: <b>${al.push ? "on" : "off"}</b> · Speaker: <b>${al.speaker ? esc(al.speaker) : "off"}</b>` +
+      (al.push ? "" : ` (run <code>python notify.py setup</code>)`);
+    $("recent").innerHTML = al.recent.length ? "Recent: " + al.recent.slice(0, 3).map(a =>
+      `${new Date(a.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${esc(a.title)}`).join(" · ") : "No alerts sent yet.";
+  }
+
   // TEMP steps
   const fridgeOnly = mode === "REF/REF", freezerOnly = mode === "FRZ/FRZ";
   const box2 = $("levels"); box2.innerHTML = "";
@@ -209,6 +225,12 @@ async function setLevel(key, name) {
   } catch (e) { say("Not changed: " + e.message, true); }
   busy = false; render();
 }
+
+$("testAlert").onclick = async () => {
+  $("testMsg").textContent = "Sending…";
+  try { await call("POST", "/api/test-alert"); $("testMsg").textContent = "Sent. Check your phone and speaker."; }
+  catch (e) { $("testMsg").textContent = "Failed: " + e.message; }
+};
 
 // ---------- door alarm sound (browsers only allow sound after a tap) ----------
 let soundOn = false, audio = null, beepTimer = null;
