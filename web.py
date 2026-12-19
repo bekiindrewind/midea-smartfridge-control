@@ -40,6 +40,8 @@ ISSUE_DELAY_SECONDS = 900      # a health problem must last 15 min (door-open sp
 ISSUE_REPEAT_SECONDS = 7200
 OFFLINE_SECONDS = 600
 HISTORY = config.path("history.csv")
+STATE_FILE = config.path("monitor_state.json")
+STATE_MAX_AGE = 2 * 3600       # older saved timers are ignored (too stale to trust)
 
 
 class FridgeLink:
@@ -84,6 +86,18 @@ class Monitor:
         self.history = self._load_history()
         self.last_sample = self.history[-1][0] if self.history else 0
         self.mutex = threading.Lock()
+
+    def export(self):
+        with self.mutex:
+            return {"door_since": self.door_since, "defrost_since": self.defrost_since,
+                    "defrost_ended": self.defrost_ended, "recent": self.recent}
+
+    def restore(self, d):
+        with self.mutex:
+            self.door_since = {**self.door_since, **(d.get("door_since") or {})}
+            self.defrost_since = d.get("defrost_since")
+            self.defrost_ended = d.get("defrost_ended")
+            self.recent = [tuple(r) for r in d.get("recent") or []]
 
     @staticmethod
     def _load_history():
@@ -161,6 +175,7 @@ class Monitor:
                 ALERTS.check(self.snapshot(), self.updated)
             except Exception as e:  # alerts must never stop monitoring
                 print("alert check failed:", e, flush=True)
+            save_state()
             time.sleep(POLL_SECONDS)
 
     def snapshot(self):
@@ -176,6 +191,7 @@ class Monitor:
             ns = notify.settings()
             return {"state": s or None, "doors": doors, "error": self.error,
                     "alerts": {"push": bool(ns["enabled"] and ns["ntfy_topic"]),
+                               "quiet_during_defrost": bool(ns.get("quiet_during_defrost")),
                                "speaker": ns["speaker"] if ns["enabled"] else None,
                                "recent": ALERTS.recent},
                     "age_seconds": int(now - self.updated) if self.updated else None,
@@ -195,6 +211,19 @@ class Alerts:
         self.issues = {}                                   # key -> {"since", "sent", "text"}
         self.offline_sent = False
         self.recent = []                                   # last alerts, for the page
+
+    def export(self):
+        return {"door_sent": self.door_sent, "issues": self.issues,
+                "offline_sent": self.offline_sent, "recent": self.recent,
+                "defrost_long_sent": getattr(self, "defrost_long_sent", False)}
+
+    def restore(self, d, fresh):
+        self.recent = d.get("recent") or []
+        if fresh:
+            self.door_sent = {**self.door_sent, **(d.get("door_sent") or {})}
+            self.issues = d.get("issues") or {}
+            self.offline_sent = bool(d.get("offline_sent"))
+            self.defrost_long_sent = bool(d.get("defrost_long_sent"))
 
     def _send(self, title, message, speak=None, priority="high", tags=("warning",)):
         self.recent = ([{"time": int(time.time()), "title": title, "message": message}]
@@ -299,6 +328,34 @@ LINK = FridgeLink()
 MONITOR = Monitor(LINK)
 
 
+def save_state():
+    """Remember timers and alert state across restarts (private/monitor_state.json)."""
+    try:
+        data = {"saved": time.time(), "monitor": MONITOR.export(), "alerts": ALERTS.export()}
+        config.PRIVATE.mkdir(exist_ok=True)
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(STATE_FILE)
+    except Exception as e:  # never let saving stop monitoring
+        print("could not save state:", e, flush=True)
+
+
+def load_state():
+    if not STATE_FILE.exists():
+        return
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    fresh = time.time() - data.get("saved", 0) <= STATE_MAX_AGE
+    if fresh:
+        MONITOR.restore(data.get("monitor") or {})
+    ALERTS.restore(data.get("alerts") or {}, fresh)
+    age = int((time.time() - data.get("saved", 0)) / 60)
+    print(f"Restored saved state from {age} min ago" + ("" if fresh else " (alert history only; timers too old)"),
+          flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, ctype="application/json"):
         self.send_response(code)
@@ -328,6 +385,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
+        if self.path == "/api/settings":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
+            except ValueError:
+                return self.send_json({"error": "bad request"}, 400)
+            if "quiet_during_defrost" not in body:
+                return self.send_json({"error": "nothing to change"}, 400)
+            saved = config.load("notify.json") if config.path("notify.json").exists() else {}
+            saved["quiet_during_defrost"] = bool(body["quiet_during_defrost"])
+            config.save("notify.json", saved)
+            return self.send_json({"ok": True, "quiet_during_defrost": saved["quiet_during_defrost"]})
         if self.path == "/api/test-alert":
             ALERTS._send("test alert", "Test from the fridge page. Alerts reach this phone.",
                          speak=f"This is a test of the {notify.settings()['fridge_name']} alert.",
@@ -356,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    load_state()
     threading.Thread(target=MONITOR.poll_forever, daemon=True).start()
     ip = socket.gethostbyname(socket.gethostname())
     print(f"Fridge page: http://{ip}:{PORT}  (Ctrl+C to stop)", flush=True)

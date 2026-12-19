@@ -103,6 +103,14 @@
   <h2>Alerts</h2>
   <div class="card">
     <div id="alertSetup" class="sub">…</div>
+    <fieldset id="alertMode" style="border:0;padding:0;margin:12px 0 0">
+      <legend class="label" style="margin-bottom:6px">When a section gets too warm</legend>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px"><input type="radio" name="am" value="all">
+        <span><b>Alert me every time</b><br><span class="sub">Includes normal defrosts, with the trend ("cooling down: −5 °C 10 min ago").</span></span></label>
+      <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="am" value="quiet">
+        <span><b>Skip normal defrosts</b><br><span class="sub">Quiet during a defrost under 90 min and while it's cooling back down. Still alerts for a stuck defrost, a stalled recovery, or a freezer above −5 °C.</span></span></label>
+      <div class="sub" id="modeMsg" style="margin-top:4px"></div>
+    </fieldset>
     <div class="tabs" style="margin-top:10px"><button type="button" id="testAlert">Send test alert</button><span class="sub" id="testMsg"></span></div>
     <div id="recent" class="sub"></div>
   </div>
@@ -185,6 +193,8 @@ function render() {
   // alerts
   const al = snap?.alerts;
   if (al) {
+    if (!modeSaving) document.querySelectorAll('input[name="am"]').forEach(r =>
+      r.checked = (r.value === "quiet") === !!al.quiet_during_defrost);
     $("alertSetup").innerHTML = `Phone: <b>${al.push ? "on" : "off"}</b> · Speaker: <b>${al.speaker ? esc(al.speaker) : "off"}</b>` +
       (al.push ? "" : ` (run <code>python notify.py setup</code>)`);
     $("recent").innerHTML = al.recent.length ? "Recent: " + al.recent.slice(0, 3).map(a =>
@@ -234,6 +244,19 @@ async function setLevel(key, name) {
   } catch (e) { say("Not changed: " + e.message, true); }
   busy = false; render();
 }
+
+let modeSaving = false;
+document.querySelectorAll('input[name="am"]').forEach(r => r.onchange = async () => {
+  modeSaving = true; $("modeMsg").textContent = "Saving…";
+  try {
+    const res = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quiet_during_defrost: r.value === "quiet" }) });
+    if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+    $("modeMsg").textContent = "Saved ✓";
+    await refresh();
+  } catch (e) { $("modeMsg").textContent = "Not saved: " + e.message; }
+  modeSaving = false;
+});
 
 $("testAlert").onclick = async () => {
   $("testMsg").textContent = "Sending…";
