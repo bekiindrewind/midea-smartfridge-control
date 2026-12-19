@@ -26,7 +26,7 @@ import fridge
 import notify
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
-PAGE = (Path(__file__).resolve().parent / "web.html").read_bytes()
+PAGE_FILE = Path(__file__).resolve().parent / "web.html"   # re-read on each load
 POLL_SECONDS = 15
 HISTORY_SECONDS = 300
 HISTORY_DAYS = 7
@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path in ("/", "/index.html"):
-            self.reply(200, PAGE, "text/html; charset=utf-8")
+            self.reply(200, PAGE_FILE.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/state":
             self.send_json(MONITOR.snapshot())
         elif url.path == "/api/history":
