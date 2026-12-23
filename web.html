@@ -63,6 +63,10 @@
                  border:1px solid var(--line); background:var(--card); color:var(--ink); }
   .tabs button[aria-pressed="true"] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
   .legend { margin-left:auto; display:flex; gap:12px; font-size:13px; color:var(--mute); }
+  .legend button { font:inherit; font-size:13px; color:var(--mute); background:none; border:0; padding:4px 2px; cursor:pointer; }
+  .legend button[aria-pressed="false"] { opacity:.45; text-decoration:line-through; }
+  .hl { color:var(--mute); font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .hl b { color:var(--ink); font-weight:600; }
   .legend i { display:inline-block; width:14px; height:2px; vertical-align:middle; margin-right:5px; border-radius:2px; }
   .chartbox { position:relative; }
   svg { display:block; width:100%; height:auto; overflow:visible; }
@@ -111,9 +115,9 @@
 <section class="s-temps">
   <div class="temps">
     <div class="card"><div class="label" id="uname">Upper</div><div class="big" id="upper">–</div>
-      <div class="f" id="upperF"></div><div class="door" id="udoor"><span class="dot"></span><span></span></div></div>
+      <div class="f" id="upperF"></div><div class="hl" id="upperHL"></div><div class="door" id="udoor"><span class="dot"></span><span></span></div></div>
     <div class="card"><div class="label" id="lname">Lower</div><div class="big" id="lower">–</div>
-      <div class="f" id="lowerF"></div><div class="door" id="ldoor"><span class="dot"></span><span></span></div></div>
+      <div class="f" id="lowerF"></div><div class="hl" id="lowerHL"></div><div class="door" id="ldoor"><span class="dot"></span><span></span></div></div>
   </div>
 
 </section>
@@ -138,7 +142,7 @@
       <button type="button" data-hours="24" aria-pressed="true">24 h</button>
       <button type="button" data-hours="168" aria-pressed="false">7 days</button>
       <button type="button" id="tableBtn" aria-pressed="false">Table</button>
-      <span class="legend"><span><i style="background:var(--s1)"></i>Upper</span><span><i style="background:var(--s2)"></i>Lower</span><span><i style="background:repeating-linear-gradient(90deg,var(--s3) 0 4px,transparent 4px 6px)"></i>Coil (est.)</span></span>
+      <span class="legend" role="group" aria-label="Show or hide lines"><button type="button" data-series="Upper" aria-pressed="true" title="Show or hide"><i style="background:var(--s1)"></i>Upper</button><button type="button" data-series="Lower" aria-pressed="true" title="Show or hide"><i style="background:var(--s2)"></i>Lower</button><button type="button" data-series="Coil" aria-pressed="true" title="Show or hide"><i style="background:repeating-linear-gradient(90deg,var(--s3) 0 4px,transparent 4px 6px)"></i>Coil (est.)</button></span>
     </div>
     <div class="chartbox" id="chartbox"><svg id="chart" role="img" aria-label="Upper and lower section temperatures over time"></svg><div class="tip" id="tip"></div></div>
     <div class="tablewrap" id="tablewrap"></div>
@@ -183,7 +187,7 @@ function setUnit(u) {
   UNIT = u; localStorage.setItem("unit", u);
   document.querySelectorAll("[data-unit]").forEach(b => b.setAttribute("aria-pressed", b.dataset.unit === u));
   document.querySelectorAll("[data-c]").forEach(e => e.textContent = fmtT(+e.dataset.c));
-  render(); guideKey = ""; redrawIfGuidesChanged(); drawTable();
+  render(); guideKey = ""; redrawIfGuidesChanged(); drawTable(); drawHighLow();
 }
 document.querySelectorAll("[data-unit]").forEach(b => b.onclick = () => setUnit(b.dataset.unit));
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -281,7 +285,7 @@ async function refresh() {
   if (busy) return;
   try { snap = await call("GET", "/api/state"); }
   catch (e) { snap = { error: "page server not responding" }; }
-  render(); redrawIfGuidesChanged();
+  render(); redrawIfGuidesChanged(); drawHighLow();
 }
 async function setLevel(key, name) {
   if (snap?.state?.level === key) return;
@@ -343,8 +347,8 @@ function guides() {
   const both = s.mode.includes("FRZ") && s.mode.includes("REF");
   const add = (kind, set, warm) => {
     const n = both ? kind + " " : "", cap = t => t[0].toUpperCase() + t.slice(1);
-    out.push({ v: conv(warm), color: "--crit", text: cap(`${n}too warm above ${fmtT(warm)}`) });
-    if (set != null) out.push({ v: conv(set), color: "--mute", text: cap(`${n}set to ${fmtT(set)}`) });
+    out.push({ kind, v: conv(warm), color: "--crit", text: cap(`${n}too warm above ${fmtT(warm)}`) });
+    if (set != null) out.push({ kind, v: conv(set), color: "--mute", text: cap(`${n}set to ${fmtT(set)}`) });
   };
   if (s.mode.includes("FRZ")) add("freezer", s.set_freezer_C, -12);
   if (s.mode.includes("REF")) add("fridge", s.set_fridge_C, 7);
@@ -360,9 +364,34 @@ async function loadHistory() {
   try {
     const j = await call("GET", "/api/history?hours=" + hours);
     history = j.points; interval = j.interval_seconds;
+    day = hours === 24 ? j.points : (await call("GET", "/api/history?hours=24")).points;
   } catch (e) { history = []; }
-  drawChart(); drawTable();
+  drawChart(); drawTable(); drawHighLow();
 }
+
+// 24 h low and high for each section, from the saved history plus the live reading.
+let day = null;
+function drawHighLow() {
+  const s = snap?.state;
+  [["upper", 1, s?.upper_C], ["lower", 2, s?.lower_C]].forEach(([id, i, now]) => {
+    const v = (day || []).map(p => p[i]).concat(now ?? []).filter(x => x != null);
+    $(id + "HL").innerHTML = v.length < 2 ? "" :
+      `24 h: low <b>${fmtT(Math.min(...v))}</b> · high <b>${fmtT(Math.max(...v))}</b>`;
+  });
+}
+
+// Lines shown on the chart (remembered in this browser).
+const hidden = new Set(JSON.parse(localStorage.getItem("hiddenLines") || "[]"));
+document.querySelectorAll("[data-series]").forEach(b => {
+  b.setAttribute("aria-pressed", !hidden.has(b.dataset.series));
+  b.onclick = () => {
+    const n = b.dataset.series;
+    hidden.has(n) ? hidden.delete(n) : hidden.add(n);
+    localStorage.setItem("hiddenLines", JSON.stringify([...hidden]));
+    b.setAttribute("aria-pressed", !hidden.has(n));
+    if (history) drawChart();
+  };
+});
 
 function drawChart() {
   const svg = $("chart"), W = $("chartbox").clientWidth || 500, H = 220;
@@ -370,13 +399,21 @@ function drawChart() {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const raw = history || [];  // [time, upper, lower, coil] in °C; pts holds them in the page's unit
   const pts = raw.map(p => [p[0], conv(p[1]), conv(p[2]), conv(p[3])]);
-  const vals = pts.flatMap(p => [p[1], p[2], p[3]]).filter(v => v != null);
+  const shownSeries = SERIES.filter(([n]) => !hidden.has(n));
+  const vals = pts.flatMap(p => shownSeries.map(([, i]) => p[i])).filter(v => v != null);
+  if (!shownSeries.length) {
+    svg.innerHTML = `<foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="empty">All lines are hidden. Tap Upper, Lower or Coil above to show them.</div></foreignObject>`;
+    $("tip").style.display = "none"; return;
+  }
   if (vals.length < 2) {
     svg.innerHTML = ""; $("tip").style.display = "none";
     svg.insertAdjacentHTML("beforeend", `<foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="empty">Collecting data… a point is saved every ${Math.round(interval / 60)} minutes while the page server runs.</div></foreignObject>`);
     return;
   }
-  const gl = guides();
+  // dotted lines only for the kinds (fridge / freezer) of the sections still shown
+  const roles = { "REF/REF": ["fridge", "fridge"], "FRZ/FRZ": ["freezer", "freezer"], "REF/FRZ": ["fridge", "freezer"] }[snap?.state?.mode] || [];
+  const kinds = new Set([["Upper", roles[0]], ["Lower", roles[1]]].filter(([n, k]) => k && !hidden.has(n)).map(([, k]) => k));
+  const gl = guides().filter(q => kinds.has(q.kind));
   vals.push(...gl.map(q => q.v));  // always keep the guide lines in view
   const now = Date.now() / 1000, x0 = now - hours * 3600;
   let lo = Math.floor((Math.min(...vals) - 1) / 2) * 2, hi = Math.ceil((Math.max(...vals) + 1) / 2) * 2;
@@ -394,7 +431,7 @@ function drawChart() {
   }
   const gap = interval * 2.5;
   let lines = "", ends = [];
-  for (const [name, idx, color, dash] of SERIES) {
+  for (const [name, idx, color, dash] of shownSeries) {
     let d = "", prevT = null;
     for (const p of pts) {
       if (p[idx] == null || p[0] < x0) { prevT = null; continue; }
@@ -431,11 +468,11 @@ function drawChart() {
     $("xh").setAttribute("x1", px); $("xh").setAttribute("x2", px); $("xh").style.display = "";
     [["d1", 1], ["d2", 2], ["d3", 3]].forEach(([id, i]) => {
       const c = $(id);
-      if (best[i] == null) { c.style.display = "none"; return; }
+      if (best[i] == null || !shownSeries.some(q => q[1] === i)) { c.style.display = "none"; return; }
       c.setAttribute("cx", px); c.setAttribute("cy", Y(bp[i])); c.style.display = "";
     });
     const when = new Date(best[0] * 1000).toLocaleString([], { weekday: hours > 24 ? "short" : undefined, hour: "numeric", minute: "2-digit" });
-    tip.innerHTML = `<div>${when}</div>` + SERIES.map(([n, i, c]) =>
+    tip.innerHTML = `<div>${when}</div>` + shownSeries.map(([n, i, c]) =>
       `<div><span class="sw" style="background:var(${c})"></span>${n} <b>${fmtT(best[i])}</b>${best[i] == null ? "" : " / " + other(best[i])}</div>`).join("");
     tip.style.display = "block";
     const left = px * r.width / W, tw = tip.offsetWidth;
