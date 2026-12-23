@@ -30,6 +30,8 @@
     svg { max-height:340px; }
   }
   h1 { font-size:20px; margin:0 0 2px; }
+  .top { display:flex; align-items:center; gap:10px; }
+  .tabs.unit { margin:0 0 0 auto; }
   h2 { font-size:15px; margin:22px 0 10px; }
   .sub { color:var(--mute); font-size:14px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
@@ -95,7 +97,8 @@
 </head>
 <body>
 <main>
-  <h1>Fridge / Freezer</h1>
+  <div class="top"><h1>Fridge / Freezer</h1>
+    <div class="tabs unit" role="group" aria-label="Temperature unit"><button type="button" data-unit="F" aria-pressed="true">°F</button><button type="button" data-unit="C" aria-pressed="false">°C</button></div></div>
   <div class="sub" id="sub">Connecting…</div>
 
   <div class="banner" id="banner" role="alert">
@@ -149,9 +152,9 @@
     <fieldset id="alertMode" style="border:0;padding:0;margin:12px 0 0">
       <legend class="label" style="margin-bottom:6px">When a section gets too warm</legend>
       <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px"><input type="radio" name="am" value="all">
-        <span><b>Alert me every time</b><br><span class="sub">Includes normal defrosts, with the trend ("cooling down: −5 °C 10 min ago").</span></span></label>
+        <span><b>Alert me every time</b><br><span class="sub">Includes normal defrosts, with the trend ("cooling down: <span data-c="-5"></span> 10 min ago").</span></span></label>
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="am" value="quiet">
-        <span><b>Skip normal defrosts</b><br><span class="sub">Quiet during a defrost under 90 min and while it's cooling back down. Still alerts for a stuck defrost, a stalled recovery, or a freezer above −5 °C.</span></span></label>
+        <span><b>Skip normal defrosts</b><br><span class="sub">Quiet during a defrost under 90 min and while it's cooling back down. Still alerts for a stuck defrost, a stalled recovery, or a freezer above <span data-c="-5"></span>.</span></span></label>
       <div class="sub" id="modeMsg" style="margin-top:4px"></div>
     </fieldset>
     <div class="tabs" style="margin-top:10px"><button type="button" id="testAlert">Send test alert</button><span class="sub" id="testMsg"></span></div>
@@ -168,8 +171,21 @@ const LEVELS = [
   ["colder2", "Colder (step 3)", 6, -18], ["cold", "Cold", 8, -16],
 ];
 const $ = id => document.getElementById(id);
-const toF = c => Math.round(c * 9 / 5 + 32);
-const fmtT = c => c == null ? "–" : `${c}°C`;
+// Temperatures arrive in °C; the page shows °F unless °C is picked (remembered in this browser).
+let UNIT = localStorage.getItem("unit") === "C" ? "C" : "F";
+const conv = (c, u = UNIT) => c == null ? null : u === "F" ? c * 9 / 5 + 32 : c;  // unrounded, for the chart
+const num = (c, u = UNIT) => String(Math.round(conv(c, u))).replace("-", "−");
+const fmtT = c => c == null ? "–" : `${num(c)}°${UNIT}`;
+const other = c => { const u = UNIT === "F" ? "C" : "F"; return c == null ? "" : `${num(c, u)}°${u}`; };
+// Server text such as "below freezing (-2 C)" or "-10 C 10 min ago"
+const unitText = t => UNIT === "C" ? String(t) : String(t).replace(/(-?\d+(?:\.\d+)?) ?C\b/g, (m, v) => fmtT(+v));
+function setUnit(u) {
+  UNIT = u; localStorage.setItem("unit", u);
+  document.querySelectorAll("[data-unit]").forEach(b => b.setAttribute("aria-pressed", b.dataset.unit === u));
+  document.querySelectorAll("[data-c]").forEach(e => e.textContent = fmtT(+e.dataset.c));
+  render(); guideKey = ""; redrawIfGuidesChanged(); drawTable();
+}
+document.querySelectorAll("[data-unit]").forEach(b => b.onclick = () => setUnit(b.dataset.unit));
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 let snap = null, busy = false, hours = 24, history = null, interval = 300;
 
@@ -182,7 +198,7 @@ function render() {
   $("lname").textContent = "Lower" + (roles ? ` (${roles[1]})` : "");
   for (const [id, v] of [["upper", s?.upper_C], ["lower", s?.lower_C]]) {
     $(id).textContent = fmtT(v);
-    $(id + "F").textContent = v == null ? "" : toF(v) + "°F";
+    $(id + "F").textContent = other(v);
   }
   for (const [id, d] of [["udoor", doors?.upper], ["ldoor", doors?.lower]]) {
     const el = $(id);
@@ -208,7 +224,7 @@ function render() {
     $("healthText").innerHTML = `<b>All OK</b><div class="note">No faults or alarms reported, and temperatures are in range for the mode.</div>`;
   } else {
     box.className = "card health bad"; box.firstElementChild.textContent = "⚠";
-    $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` +
+    $("healthText").innerHTML = `<b>Needs attention</b><ul>${h.issues.map(i => `<li>${esc(unitText(i))}</li>`).join("")}</ul>` +
       (s.warming_up?.length ? `<div class="note">The ${s.warming_up.join(" and ")} section was just switched from freezer to fridge. Below freezing is normal while it warms up.</div>` : "");
   }
 
@@ -239,7 +255,7 @@ function render() {
   const box2 = $("levels"); box2.innerHTML = "";
   for (const [key, name, fc, zc] of LEVELS) {
     const b = document.createElement("button");
-    const range = fridgeOnly ? `${fc}°C / ${toF(fc)}°F` : freezerOnly ? `${zc}°C / ${toF(zc)}°F` : `fridge ${fc}°C · freezer ${zc}°C`;
+    const range = fridgeOnly ? `${fmtT(fc)} / ${other(fc)}` : freezerOnly ? `${fmtT(zc)} / ${other(zc)}` : `fridge ${fmtT(fc)} · freezer ${fmtT(zc)}`;
     b.innerHTML = `<span><span class="name">${name}</span>${fridgeWarn(fc)}</span><span class="range">${range}</span>`;
     b.className = s?.level === key ? "on" : "";
     b.disabled = busy || !s;
@@ -327,8 +343,8 @@ function guides() {
   const both = s.mode.includes("FRZ") && s.mode.includes("REF");
   const add = (kind, set, warm) => {
     const n = both ? kind + " " : "", cap = t => t[0].toUpperCase() + t.slice(1);
-    out.push({ v: warm, color: "--crit", text: cap(`${n}too warm above ${warm}°`) });
-    if (set != null) out.push({ v: set, color: "--mute", text: cap(`${n}set to ${set}°`) });
+    out.push({ v: conv(warm), color: "--crit", text: cap(`${n}too warm above ${fmtT(warm)}`) });
+    if (set != null) out.push({ v: conv(set), color: "--mute", text: cap(`${n}set to ${fmtT(set)}`) });
   };
   if (s.mode.includes("FRZ")) add("freezer", s.set_freezer_C, -12);
   if (s.mode.includes("REF")) add("fridge", s.set_fridge_C, 7);
@@ -352,7 +368,8 @@ function drawChart() {
   const svg = $("chart"), W = $("chartbox").clientWidth || 500, H = 220;
   const m = { l: 34, r: 70, t: 10, b: 24 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const pts = history || [];
+  const raw = history || [];  // [time, upper, lower, coil] in °C; pts holds them in the page's unit
+  const pts = raw.map(p => [p[0], conv(p[1]), conv(p[2]), conv(p[3])]);
   const vals = pts.flatMap(p => [p[1], p[2], p[3]]).filter(v => v != null);
   if (vals.length < 2) {
     svg.innerHTML = ""; $("tip").style.display = "none";
@@ -366,8 +383,8 @@ function drawChart() {
   if (hi - lo < 6) { const c = (hi + lo) / 2; lo = Math.floor(c - 3); hi = lo + 6; }
   const X = t => m.l + (t - x0) / (now - x0) * iw, Y = v => m.t + (hi - v) / (hi - lo) * ih;
   let g = "";
-  const step = (hi - lo) <= 12 ? 2 : (hi - lo) <= 24 ? 4 : 8;
-  for (let v = lo; v <= hi; v += step)
+  const step = (hi - lo) <= 12 ? 2 : (hi - lo) <= 24 ? 4 : (hi - lo) <= 48 ? 8 : 16;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)  // round numbers on the scale
     g += `<line class="gridline" x1="${m.l}" x2="${m.l + iw}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${v}°</text>`;
   const ticks = hours <= 6 ? 6 : hours <= 24 ? 6 : 7;
   for (let i = 0; i <= ticks; i++) {
@@ -386,7 +403,7 @@ function drawChart() {
     }
     lines += `<path d="${d}" fill="none" stroke="var(${color})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
     const last = [...pts].reverse().find(p => p[idx] != null);
-    if (last) ends.push({ name, v: last[idx], y: Y(last[idx]), x: X(last[0]) });
+    if (last) ends.push({ name, v: Math.round(last[idx]), y: Y(last[idx]), x: X(last[0]) });
   }
   ends.sort((a, b) => a.y - b.y);  // keep end labels at least 14px apart
   for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
@@ -400,7 +417,7 @@ function drawChart() {
     <circle id="d2" r="4" fill="var(--s2)" stroke="var(--card)" stroke-width="2" style="display:none"/>
     <circle id="d3" r="4" fill="var(--s3)" stroke="var(--card)" stroke-width="2" style="display:none"/>
     <rect id="hit" x="${m.l}" y="0" width="${iw}" height="${H}" fill="transparent"/>`;
-  const hit = $("hit"), tip = $("tip"), shown = pts.filter(p => p[0] >= x0);
+  const hit = $("hit"), tip = $("tip"), shown = raw.filter(p => p[0] >= x0);
   const hide = () => { tip.style.display = "none"; ["xh", "d1", "d2", "d3"].forEach(i => $(i).style.display = "none"); };
   hit.onpointerleave = hide;
   hit.onpointermove = ev => {
@@ -410,15 +427,16 @@ function drawChart() {
     for (const p of shown) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
     if (!best || Math.abs(best[0] - t) > gap) return hide();
     const px = X(best[0]);
+    const bp = pts[raw.indexOf(best)];
     $("xh").setAttribute("x1", px); $("xh").setAttribute("x2", px); $("xh").style.display = "";
     [["d1", 1], ["d2", 2], ["d3", 3]].forEach(([id, i]) => {
       const c = $(id);
       if (best[i] == null) { c.style.display = "none"; return; }
-      c.setAttribute("cx", px); c.setAttribute("cy", Y(best[i])); c.style.display = "";
+      c.setAttribute("cx", px); c.setAttribute("cy", Y(bp[i])); c.style.display = "";
     });
     const when = new Date(best[0] * 1000).toLocaleString([], { weekday: hours > 24 ? "short" : undefined, hour: "numeric", minute: "2-digit" });
     tip.innerHTML = `<div>${when}</div>` + SERIES.map(([n, i, c]) =>
-      `<div><span class="sw" style="background:var(${c})"></span>${n} <b>${fmtT(best[i])}</b>${best[i] == null ? "" : " / " + toF(best[i]) + "°F"}</div>`).join("");
+      `<div><span class="sw" style="background:var(${c})"></span>${n} <b>${fmtT(best[i])}</b>${best[i] == null ? "" : " / " + other(best[i])}</div>`).join("");
     tip.style.display = "block";
     const left = px * r.width / W, tw = tip.offsetWidth;
     tip.style.left = Math.min(Math.max(left + 12, 0), r.width - tw) + "px";
@@ -447,7 +465,7 @@ $("tableBtn").onclick = () => {
 window.addEventListener("resize", () => history && drawChart());
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => history && drawChart());
 
-render(); refresh(); loadHistory();
+setUnit(UNIT); refresh(); loadHistory();
 setInterval(refresh, 5000);
 setInterval(loadHistory, 300000);
 </script>
