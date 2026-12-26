@@ -16,6 +16,7 @@ local network with pychromecast.
 """
 import http.server
 import io
+import re
 import secrets
 import socket
 import sys
@@ -35,6 +36,7 @@ DEFAULTS = {
     "speaker_volume": 0.6,     # 0.0-1.0, restored afterwards
     "quiet_hours": [22, 7],    # no announcements from 22:00 to 07:00 (push still sent)
     "fridge_name": "garage fridge",
+    "units": "F",              # "F" or "C": how alerts state temperatures (the fridge reports C)
     # False: every lasting warm spell alerts, with the trend ("cooling down: -5 C 10 min ago").
     # True: skip warm alerts during a normal defrost (< 90 min) or while it is clearly
     # cooling back down within 2 h after one. A stuck defrost, a stalled recovery, or a
@@ -48,6 +50,28 @@ def settings():
     if config.path("notify.json").exists():
         s.update(config.load("notify.json"))
     return s
+
+
+_TEMP = re.compile(r"(-?\d+(?:\.\d+)?) C\b")
+
+
+def temps(text, spoken=False, units=None):
+    """Restate temperatures written as "-2 C" in the chosen units: "28\u00b0F" for a push,
+    "28 degrees" for speech (or "-2\u00b0C" / "minus 2 degrees" with units "C")."""
+    if not text:
+        return text
+    f = (units or settings().get("units") or "F").upper() != "C"
+    named = []  # speech names the unit once: "28 degrees Fahrenheit ... 30 degrees"
+
+    def one(m):
+        v = float(m.group(1))
+        v = round(v * 9 / 5 + 32) if f else round(v)
+        if spoken:
+            word = "" if named else (" Fahrenheit" if f else " Celsius")
+            named.append(1)
+            return ("minus " if v < 0 else "") + f"{abs(v)} degree{'' if abs(v) == 1 else 's'}{word}"
+        return f"{v}\u00b0{'F' if f else 'C'}"
+    return _TEMP.sub(one, text)
 
 
 # ---------- phone push (ntfy) ----------

@@ -273,6 +273,7 @@ class Alerts:
             self.defrost_long_sent = bool(d.get("defrost_long_sent"))
 
     def _send(self, title, message, speak=None, priority="high", tags=("warning",)):
+        message, speak = notify.temps(message), notify.temps(speak, spoken=True)  # units setting
         self.recent = ([{"time": int(time.time()), "title": title, "message": message}]
                        + self.recent)[:10]
         name = notify.settings()["fridge_name"]

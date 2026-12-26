@@ -224,7 +224,7 @@ python notify.py test-speaker
 ```
 
 **Warm alerts and defrosts.** Each "too warm" alert says which way the temperature
-is heading, for example *"Cooling down: −5 C 10 min ago; a defrost ended 9 min ago."*
+is heading, for example *"Cooling down: 23°F 10 min ago; a defrost ended 9 min ago."*
 Choose on the page (Alerts → *When a section gets too warm*), or set
 `"quiet_during_defrost": true` in `private/notify.json`, to skip warm alerts during
 a normal defrost (under 90 minutes) and while the fridge is clearly cooling back down
@@ -238,6 +238,10 @@ The page also marks TEMP steps that are too warm for a fridge section (above 4 �
 Speech is generated with Google's text-to-speech service and played locally. There
 are no announcements from 22:00 to 07:00 (`quiet_hours`); phone alerts still come.
 Volume is set to `speaker_volume` and then restored.
+
+**Units.** Alerts give temperatures in °F ("28°F" on the phone, "28 degrees Fahrenheit"
+on the speaker). Set `"units": "C"` in `private/notify.json` for Celsius. The web page
+has its own °F / °C switch.
 
 Timers and alert state (door-open time, defrost tracking, alerts already sent) are
 saved in `private/monitor_state.json`, so restarting `web.py` doesn't repeat alerts or
