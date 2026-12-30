@@ -38,9 +38,9 @@ DEFAULTS = {
     "fridge_name": "garage fridge",
     "units": "F",              # "F" or "C": how alerts state temperatures (the fridge reports C)
     # False: every lasting warm spell alerts, with the trend ("cooling down: -5 C 10 min ago").
-    # True: skip warm alerts during a normal defrost (< 90 min) or while it is clearly
-    # cooling back down within 2 h after one. A stuck defrost, a stalled recovery, or a
-    # freezer above -5 C still alerts.
+    # True: skip warm alerts during a defrost (< 90 min) and for 2 h after it ends,
+    # however warm it gets. A defrost over 90 min, or a section still warm 2 h after
+    # one, still alerts.
     "quiet_during_defrost": False,
 }
 

@@ -227,9 +227,10 @@ python notify.py test-speaker
 is heading, for example *"Cooling down: 23°F 10 min ago; a defrost ended 9 min ago."*
 Choose on the page (Alerts → *When a section gets too warm*), or set
 `"quiet_during_defrost": true` in `private/notify.json`, to skip warm alerts during
-a normal defrost (under 90 minutes) and while the fridge is clearly cooling back down
-afterwards. You'll still be alerted if a defrost runs long, the recovery stalls, or a
-freezer passes −5 °C.
+a defrost and for 2 hours after it ends, however warm the air gets (the sensors read
+air near the coil, which can briefly pass freezing while the food stays frozen).
+You'll still be alerted if a defrost runs over 90 minutes, or if a section isn't back
+to normal 2 hours after one.
 
 **Switching a section from freezer to fridge.** It starts far below freezing, so the
 "below freezing" alert is held until the section first reaches −1 °C, for up to 6 hours.

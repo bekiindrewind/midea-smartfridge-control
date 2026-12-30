@@ -158,7 +158,7 @@
       <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px"><input type="radio" name="am" value="all">
         <span><b>Alert me every time</b><br><span class="sub">Includes normal defrosts, with the trend ("cooling down: <span data-c="-5"></span> 10 min ago").</span></span></label>
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="am" value="quiet">
-        <span><b>Skip normal defrosts</b><br><span class="sub">Quiet during a defrost under 90 min and while it's cooling back down. Still alerts for a stuck defrost, a stalled recovery, or a freezer above <span data-c="-5"></span>.</span></span></label>
+        <span><b>Skip normal defrosts</b><br><span class="sub">Quiet during a defrost and for 2 hours after it, however warm it gets. Still alerts if a defrost runs over 90 min, or if a section isn't back to normal 2 hours after one.</span></span></label>
       <div class="sub" id="modeMsg" style="margin-top:4px"></div>
     </fieldset>
     <div class="tabs" style="margin-top:10px"><button type="button" id="testAlert">Send test alert</button><span class="sub" id="testMsg"></span></div>

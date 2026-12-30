@@ -33,7 +33,6 @@ HISTORY_DAYS = 7
 DOOR_ALARM_SECONDS = 120
 DEFROST_LONG_MINUTES = 90      # a defrost normally takes 20-45 min
 RECOVERY_MINUTES = 120         # after a defrost, allow this long to cool back down
-CRITICAL_WARM_C = -5           # a freezer above this always alerts, defrost or not
 SWITCH_HOURS = 6               # freezer -> fridge: hold "below freezing" alerts this long
 TREND_MINUTES = 10             # compare with the reading this long ago
 DOOR_REPEAT_SECONDS = 600      # repeat the door alert every 10 min while it stays open
@@ -287,7 +286,6 @@ class Alerts:
         Returns (note, expected): expected=True for a normal defrost or recovery."""
         half = "upper" if text.lower().startswith("upper") else "lower" if text.lower().startswith("lower") else None
         tr = st.get(f"{half}_trend") if half else None
-        t = st.get(f"{half}_C") if half else None
         parts = []
         if tr:
             c = tr["change"]
@@ -300,10 +298,10 @@ class Alerts:
             parts.append(f"a defrost ended {am} min ago")
         joined = "; ".join(parts)
         note = (" " + joined[:1].upper() + joined[1:] + ".") if parts else ""
-        critical = t is not None and "freezer" in text.lower() and t > CRITICAL_WARM_C
-        expected = not critical and (
-            (dm is not None and dm < DEFROST_LONG_MINUTES)
-            or (am is not None and tr is not None and tr["change"] <= -1))
+        # Quiet mode: any warmth during a defrost under DEFROST_LONG_MINUTES, or within
+        # RECOVERY_MINUTES after it ends, is expected. A long defrost has its own alert;
+        # still warm once the recovery window is over, and the normal alert goes out.
+        expected = (dm is not None and dm < DEFROST_LONG_MINUTES) or am is not None
         return note, expected
 
     def after_sleep(self, now):
